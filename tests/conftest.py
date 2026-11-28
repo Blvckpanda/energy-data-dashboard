@@ -14,6 +14,15 @@ import config
 import main
 
 
+@pytest.fixture(autouse=True)
+def _isolate_default_log_path(tmp_path, monkeypatch):
+    """Redirect config.LOG_PATH for every test so pytest never appends
+    synthetic entries into the repository's real logs/data_quality.log."""
+    monkeypatch.setattr(
+        config, "LOG_PATH", tmp_path / "logs" / "data_quality.log"
+    )
+
+
 @pytest.fixture
 def wind_df() -> pd.DataFrame:
     """20 rows of synthetic wind SCADA data, 10-minute intervals."""

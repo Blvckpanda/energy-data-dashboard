@@ -96,7 +96,7 @@ def test_narrative_solar_weather_singular_plant_and_daylight_hours(
     text = narrative.build_narrative(results, clean_df, "solar_weather")
 
     # 4 active 15-minute intervals = 1 hour (not 2 hours with nighttime!)
-    assert "1 hours of operational solar plant data across 1 plant and 1 inverter." in text
+    assert "1 hour of operational solar plant data across 1 plant and 1 inverter." in text
 
 
 def test_narrative_solar_hours_use_15min_interval(solar_df):

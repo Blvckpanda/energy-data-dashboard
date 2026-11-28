@@ -13,6 +13,7 @@ after every run. This file is append-only and never truncated.
 """
 
 import csv
+import math
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -66,9 +67,14 @@ def clean(
     cfg = config.SCHEMA_REGISTRY[schema]
     target_log = config.LOG_PATH if log_path is None else Path(log_path)
 
-    if dc_scale <= 0:
+    if (
+        isinstance(dc_scale, bool)
+        or not math.isfinite(dc_scale)
+        or dc_scale <= 0
+    ):
         raise SystemExit(
-            f"Error: --dc-scale must be a positive number (got {dc_scale})."
+            f"Error: --dc-scale must be a finite positive number "
+            f"(got {dc_scale})."
         )
     if dc_scale != 1.0 and "dc_power_col" not in cfg:
         raise SystemExit(

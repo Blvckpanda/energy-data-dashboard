@@ -323,11 +323,13 @@ def _render_anomaly_summary(results: dict) -> str:
 
     counts = anomalies["anomaly_type"].value_counts()
     parts = [
-        f"{count} {_esc(str(label).replace('_', ' '))}"
+        f"{int(count):,} {_esc(str(label).replace('_', ' '))}"
         for label, count in counts.items()
     ]
+    total = len(anomalies)
+    noun = "anomaly" if total == 1 else "anomalies"
     return (
-        f"<p>{len(anomalies)} anomalies flagged: {', '.join(parts)}.</p>"
+        f"<p>{total:,} {noun} flagged: {', '.join(parts)}.</p>"
     )
 
 

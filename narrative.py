@@ -247,8 +247,9 @@ def build_narrative(results: dict, clean_df: pd.DataFrame, schema: str) -> str:
             f"recorded intervals."
         )
 
+    hour_word = "hour" if op_hours == 1 else "hours"
     opening = (
-        f"This report analyses {op_hours:,} hours of operational "
+        f"This report analyses {op_hours:,} {hour_word} of operational "
         f"{cfg['asset_label'].lower()} data{scope}. "
         f"{power_sentence} "
         f"{ratio_sentence}"
@@ -270,9 +271,14 @@ def build_narrative(results: dict, clean_df: pd.DataFrame, schema: str) -> str:
         narrative += f" {plausibility_note}"
 
     anomaly_count = len(results.get("anomalies", []))
-    if anomaly_count > 0:
+    if anomaly_count == 1:
         narrative += (
-            f" {anomaly_count} anomalous readings were flagged during this "
+            " 1 anomalous reading was flagged during this "
+            "period and is detailed in the Anomaly Report."
+        )
+    elif anomaly_count > 1:
+        narrative += (
+            f" {anomaly_count:,} anomalous readings were flagged during this "
             f"period and are detailed in the Anomaly Report."
         )
     else:

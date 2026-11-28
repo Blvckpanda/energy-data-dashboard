@@ -169,6 +169,17 @@ def test_solar_implausible_ac_dc_ratio_flagged_and_cleared_by_dc_scale(
     assert len(good_scaled) == 1
 
 
+@pytest.mark.parametrize("bad_scale", [0.0, -0.5, float("nan"), float("inf")])
+def test_dc_scale_rejects_non_positive_or_non_finite(solar_df, tmp_path, bad_scale):
+    """Non-positive, NaN, and infinite --dc-scale values fail cleanly."""
+    with pytest.raises(SystemExit) as exc_info:
+        clean.clean(
+            solar_df, schema="solar", dc_scale=bad_scale,
+            log_path=tmp_path / "data_quality.log",
+        )
+    assert "--dc-scale" in str(exc_info.value)
+
+
 def test_dc_scale_rejected_for_non_dc_schema(wind_df, tmp_path):
     """--dc-scale != 1.0 fails cleanly on schemas without dc_power_col."""
     with pytest.raises(SystemExit) as exc_info:

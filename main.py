@@ -17,6 +17,7 @@ schema is the one two-file input: --weather-file supplies its
 plant-level sensor CSV and is rejected for every single-file schema.
 """
 import argparse
+import math
 import sys
 from pathlib import Path
 
@@ -55,6 +56,34 @@ def _configure_stdio() -> None:
                 stream.reconfigure(encoding="utf-8", errors="replace")
             except (OSError, ValueError):
                 pass
+
+
+def _validate_dc_scale(dc_scale: float, schema: str) -> None:
+    """
+    Validate --dc-scale before loading any CSV files so single and batch
+    runs fail fast with a plain-English error.
+
+    Parameters:
+        dc_scale (float): multiplier supplied via --dc-scale
+        schema (str): active schema name in config.SCHEMA_REGISTRY
+
+    Returns:
+        None
+    """
+    if (
+        isinstance(dc_scale, bool)
+        or not math.isfinite(dc_scale)
+        or dc_scale <= 0
+    ):
+        sys.exit(
+            f"Error: --dc-scale must be a finite positive number "
+            f"(got {dc_scale})."
+        )
+    if dc_scale != 1.0 and "dc_power_col" not in config.SCHEMA_REGISTRY[schema]:
+        sys.exit(
+            f"Error: --dc-scale is only valid for schemas with a DC power "
+            f"column; '{schema}' does not declare one."
+        )
 
 
 def _print_clean_summary(rows_before: int, rows_after: int) -> None:
@@ -227,6 +256,7 @@ def run_single(
     """
     cfg = config.SCHEMA_REGISTRY[schema]
     needs_weather = "weather_required_columns" in cfg
+    _validate_dc_scale(dc_scale, schema)
 
     if needs_weather and weather_file is None:
         sys.exit(
@@ -314,6 +344,8 @@ def run_batch(
             "Run one generation file at a time with --file and "
             "--weather-file."
         )
+
+    _validate_dc_scale(dc_scale, schema)
 
     if not folder_path.exists():
         sys.exit(f"Error: Folder not found — {folder_path}")

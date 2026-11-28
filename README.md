@@ -77,7 +77,7 @@ pip install -r requirements.txt
 
 **4. Add your dataset**
 
-Place a SCADA CSV file in the `data/` folder. Three schemas are
+Place a SCADA CSV file in the `data/` folder. Four schemas are
 supported:
 
 **Wind Turbine schema (`--schema wind`, the default):**
@@ -150,7 +150,7 @@ capacity-normalized calculation.
 | `Generated_Power (kW)` | float |
 | `Theoretical_Potential (kW)` | float |
 
-No public dataset is bundled. Synthetic hydro CSVs (10-minute intervals, same date format as wind) work out of the box. Hydro exists to prove the registry design: adding it required zero changes to any pipeline module.
+No public dataset is bundled. Synthetic hydro CSVs (10-minute intervals, ISO timestamps, with wind's day-first layout also accepted) work out of the box. Hydro exists to prove the registry design: adding it required zero changes to any pipeline module.
 
 ## Run with Docker
 
@@ -254,7 +254,7 @@ Report saved → output\report_2026-11-28.html
 
 ## Output
 
-**`output/report_YYYY-MM-DD.xlsx`**: Excel workbook with seven base sheets (eight for schemas that enable the measured power curve):
+**`output/report_YYYY-MM-DD.xlsx`**: Excel workbook with seven base sheets (plus `Power Curve (IEC 61400-12-1)` for wind and `Plant Summary` for `solar_weather`):
 
 | Sheet | Contents |
 | ----- | -------- |
@@ -337,7 +337,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-130 tests cover schema validation (including registry integrity and Excel
+135 tests cover schema validation (including registry integrity and Excel
 sheet-title limits), strict date parsing, cleaning rules, solar AC/DC
 plausibility and explicit scaling, daily energy kWh conversion, IEC-centred
 power-curve binning, anomaly detection, narrative construction, chart
@@ -380,20 +380,24 @@ energy-data-dashboard/
 ├── CLAUDE.md             # Canonical AI agent rules
 │
 ├── scripts/
-│   └── refresh_demo.py   # Regenerates + stamps docs/index.html
+│   ├── crosscheck_power_curve.py  # IEC power-curve parity check
+│   └── refresh_demo.py            # Regenerates + stamps docs/index.html
 ├── tests/                # pytest suite (synthetic data)
 ├── data/                 # Input CSV files (gitignored)
 ├── output/               # Generated reports and charts (gitignored)
 ├── logs/                 # data_quality.log (gitignored)
 ├── docs/screenshots/     # README images
 ├── docs/index.html       # Live demo report (GitHub Pages artefact)
-├── docs/archive/          # Historical build docs (unit specs, tracker)
+├── docs/archive/         # Historical build docs (unit specs, tracker)
 │
 └── context/              # Living architecture and reference docs
     ├── project-overview.md
     ├── architecture.md
     ├── code-standards.md
-    └── decisions.md
+    ├── decisions.md
+    ├── power-curve-crosscheck.md
+    ├── solar-weather-ingest-plan.md
+    └── streamlit-ui-spec.md
 ```
 
 ---

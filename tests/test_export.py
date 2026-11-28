@@ -203,6 +203,10 @@ def test_trend_analysis_sheet_labels_daily_energy_kwh(built):
     ]
     assert config.DAILY_ENERGY_LABEL in all_values
 
+    charts_ws = wb["Charts"]
+    assert charts_ws["A1"].value == "Daily Energy Trend (kWh)"
+    assert charts_ws["A32"].value == "Wind Speed (m/s) vs Active Power (kW)"
+
 
 def test_export_permission_error_surfaces_plain_message(built, monkeypatch):
     """A locked Excel file produces a plain-English SystemExit."""

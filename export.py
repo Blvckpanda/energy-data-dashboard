@@ -123,7 +123,7 @@ def export(
             wb.create_sheet(config.POWER_CURVE_SHEET_NAME),
             results["power_curve"], cfg,
         )
-    _write_charts(wb.create_sheet("Charts"), chart_paths)
+    _write_charts(wb.create_sheet("Charts"), chart_paths, cfg)
     _write_anomalies(wb.create_sheet("Anomaly Report"), results["anomalies"], cfg)
     _write_quality_log(
         wb.create_sheet("Data Quality Log"), run_ids, log_path=log_path
@@ -194,8 +194,9 @@ def _write_summary(
     ws.cell(row=5, column=1, value="Metric")
     ws.cell(row=5, column=2, value="Value")
     for offset, (label, value) in enumerate(stats_table, start=1):
+        cell_value = None if pd.isna(value) else value
         ws.cell(row=5 + offset, column=1, value=label)
-        ws.cell(row=5 + offset, column=2, value=value)
+        ws.cell(row=5 + offset, column=2, value=cell_value)
 
     # Style the header row (row 5)
     _style_header_row(ws, row_num=5, col_count=2)
@@ -253,7 +254,11 @@ def _write_trend_analysis(ws, results: dict, cfg: dict) -> None:
     _style_header_row(ws, row_num=header_row, col_count=len(monthly_headers))
 
     for idx, (date_val, power) in enumerate(monthly_df.iterrows()):
-        ws.append([str(date_val.date()), round(power.iloc[0], 2)])
+        val = power.iloc[0]
+        ws.append([
+            str(date_val.date()),
+            None if pd.isna(val) else round(float(val), 2),
+        ])
 
     # ── Daily section ──────────────────────────────────────────────
     daily_start_row = len(monthly_df) + 3 + 1  # monthly rows + blank + header
@@ -270,8 +275,12 @@ def _write_trend_analysis(ws, results: dict, cfg: dict) -> None:
 
     for row_offset, (date_val, power) in enumerate(daily_df.iterrows(), start=1):
         row_num = daily_header_row + row_offset
+        val = power.iloc[0]
         ws.cell(row=row_num, column=1, value=str(date_val.date()))
-        ws.cell(row=row_num, column=2, value=round(power.iloc[0], 2))
+        ws.cell(
+            row=row_num, column=2,
+            value=None if pd.isna(val) else round(float(val), 2),
+        )
 
 
 def _write_efficiency_analysis(
@@ -343,18 +352,20 @@ def _write_power_curve(
     )
 
 
-def _write_charts(ws, chart_paths: list[Path]) -> None:
+def _write_charts(ws, chart_paths: list[Path], cfg: dict) -> None:
     """
     Embed chart .png files as images into the Charts sheet.
 
     Parameters:
         ws: openpyxl Worksheet
         chart_paths (list[Path]): list of .png file paths
+        cfg (dict): schema config from config.SCHEMA_REGISTRY
     """
     anchors = ["A1", "A32", "A62", "A92"]
+    scatter_x_label = cfg.get("scatter_x_label", cfg["secondary_label"])
     titles = [
-        "Daily Power Trend",
-        "Power vs Secondary Metric",
+        "Daily Energy Trend (kWh)",
+        f"{scatter_x_label} vs {cfg['primary_label']}",
         "Monthly Mean Power",
         "Anomaly Timeline",
     ]
