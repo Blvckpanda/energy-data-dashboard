@@ -62,12 +62,19 @@ def build_headline_stats(
     else:
         ratio_mean = round(ratio_mean, 3)
 
+    op_mean = (
+        round(float(efficiency_df[primary].mean()), 2)
+        if not efficiency_df.empty
+        else float("nan")
+    )
+
     rows: list[tuple[str, float | int]] = [
-        (f"Mean {cfg['primary_label']}", round(stats.loc["mean", primary], 2)),
-        (f"Max {cfg['primary_label']}", round(stats.loc["max", primary], 2)),
-        (f"Std Dev {cfg['primary_label']}", round(stats.loc["std", primary], 2)),
-        (f"Mean {cfg['secondary_label']}", round(stats.loc["mean", secondary], 2)),
-        (f"Max {cfg['secondary_label']}", round(stats.loc["max", secondary], 2)),
+        (f"Mean {cfg['primary_label']}", round(float(stats.loc["mean", primary]), 2)),
+        (f"Operational Mean {cfg['primary_label']}", op_mean),
+        (f"Max {cfg['primary_label']}", round(float(stats.loc["max", primary]), 2)),
+        (f"Std Dev {cfg['primary_label']}", round(float(stats.loc["std", primary]), 2)),
+        (f"Mean {cfg['secondary_label']}", round(float(stats.loc["mean", secondary]), 2)),
+        (f"Max {cfg['secondary_label']}", round(float(stats.loc["max", secondary]), 2)),
         (f"Mean {cfg['ratio_label']}", ratio_mean),
         ("Total Rows Analysed", len(efficiency_df)),
         ("Rows Excluded from Analysis",
@@ -93,7 +100,7 @@ def plant_summary_headers(cfg: dict) -> dict:
     Returns:
         dict: mapping of plant_summary columns to display headers
     """
-    return {
+    headers = {
         cfg["plant_col"]:           cfg["display_names"].get(
             cfg["plant_col"], "Plant ID"
         ),
@@ -103,9 +110,15 @@ def plant_summary_headers(cfg: dict) -> dict:
         cfg["reference_col"]:       cfg["display_names"].get(
             cfg["reference_col"], cfg["reference_col"]
         ),
-        "inverter_count":          "Inverters Reporting",
-        cfg["ratio_name"]:          cfg["ratio_label"],
     }
+    for measure_col in cfg.get("weather_measure_columns", []):
+        if measure_col not in headers:
+            headers[measure_col] = cfg["display_names"].get(
+                measure_col, measure_col
+            )
+    headers["inverter_count"] = "Inverters Reporting"
+    headers[cfg["ratio_name"]] = cfg["ratio_label"]
+    return headers
 
 
 def power_curve_bin_header(cfg: dict) -> str:
@@ -175,15 +188,22 @@ def build_narrative(results: dict, clean_df: pd.DataFrame, schema: str) -> str:
 
     efficiency_df = results["efficiency"]
     stats = results["stats"]
-    mean_power = stats.loc["mean", cfg["primary_power_col"]]
+    primary = cfg["primary_power_col"]
+    mean_power = float(stats.loc["mean", primary])
+    op_mean_power = (
+        float(efficiency_df[primary].mean())
+        if not efficiency_df.empty
+        else float("nan")
+    )
     ratio_df = results.get("plant_summary", efficiency_df)
     mean_ratio = ratio_df[cfg["ratio_name"]].mean()
-    op_rows = (
-        results["plant_summary"]
-        if cfg.get("hours_from_plant_intervals")
-        else efficiency_df
-    )
-    op_hours = _operational_hours(len(op_rows), cfg)
+    if cfg.get("hours_from_plant_intervals"):
+        # Count only active/usable plant intervals (excludes nighttime
+        # and sub-threshold irradiance intervals from operational hours).
+        op_count = int(results["plant_summary"][cfg["ratio_name"]].notna().sum())
+    else:
+        op_count = len(efficiency_df)
+    op_hours = _operational_hours(op_count, cfg)
 
     if pd.isna(mean_ratio):
         ratio_sentence = (
@@ -208,13 +228,29 @@ def build_narrative(results: dict, clean_df: pd.DataFrame, schema: str) -> str:
         inverter_count = len(
             clean_df[[cfg["plant_col"], cfg["asset_id_col"]]].drop_duplicates()
         )
-        scope = f" across {plant_count} plants and {inverter_count} inverters"
+        plant_word = "plant" if plant_count == 1 else "plants"
+        inv_word = "inverter" if inverter_count == 1 else "inverters"
+        scope = (
+            f" across {plant_count} {plant_word} and "
+            f"{inverter_count} {inv_word}"
+        )
+
+    if pd.notna(op_mean_power):
+        power_sentence = (
+            f"Mean {cfg['primary_label']} was {mean_power:,.1f} across all "
+            f"recorded intervals ({op_mean_power:,.1f} during operational "
+            f"periods)."
+        )
+    else:
+        power_sentence = (
+            f"Mean {cfg['primary_label']} was {mean_power:,.1f} across all "
+            f"recorded intervals."
+        )
 
     opening = (
         f"This report analyses {op_hours:,} hours of operational "
         f"{cfg['asset_label'].lower()} data{scope}. "
-        f"The system produced a mean {cfg['primary_label']} of "
-        f"{mean_power:,.1f} across all operational periods. "
+        f"{power_sentence} "
         f"{ratio_sentence}"
     )
 
@@ -229,6 +265,10 @@ def build_narrative(results: dict, clean_df: pd.DataFrame, schema: str) -> str:
     if methodology_note:
         narrative += f" {methodology_note}"
 
+    plausibility_note = _ac_dc_plausibility_note(clean_df, cfg)
+    if plausibility_note:
+        narrative += f" {plausibility_note}"
+
     anomaly_count = len(results.get("anomalies", []))
     if anomaly_count > 0:
         narrative += (
@@ -239,6 +279,49 @@ def build_narrative(results: dict, clean_df: pd.DataFrame, schema: str) -> str:
         narrative += " No anomalous readings were flagged during this period."
 
     return narrative
+
+
+def _ac_dc_plausibility_note(clean_df: pd.DataFrame, cfg: dict) -> str:
+    """
+    Return a plain-English warning when active AC/DC ratios are
+    physically implausible, or an empty string otherwise.
+
+    Parameters:
+        clean_df (pd.DataFrame): cleaned SCADA DataFrame
+        cfg (dict): schema config from config.SCHEMA_REGISTRY
+
+    Returns:
+        str: warning sentence, or "" when plausible / not applicable
+    """
+    if "dc_power_col" not in cfg:
+        return ""
+
+    primary = cfg["primary_power_col"]
+    dc_col = cfg["dc_power_col"]
+    if dc_col not in clean_df.columns:
+        return ""
+
+    active = clean_df[
+        (clean_df[primary] > cfg["min_primary"]) & (clean_df[dc_col] > 0)
+    ]
+    if active.empty:
+        return ""
+
+    median_ratio = float((active[primary] / active[dc_col]).median())
+    if (
+        config.AC_DC_RATIO_MIN_PLAUSIBLE
+        <= median_ratio
+        <= config.AC_DC_RATIO_MAX_PLAUSIBLE
+    ):
+        return ""
+
+    return (
+        f"Data-quality warning: median active AC/DC ratio is "
+        f"{median_ratio:.3f}, outside the physically expected "
+        f"{config.AC_DC_RATIO_MIN_PLAUSIBLE:.2f}–"
+        f"{config.AC_DC_RATIO_MAX_PLAUSIBLE:.2f} range; verify DC power "
+        f"units or rerun with --dc-scale (e.g. 0.1 for 10x-scaled exports)."
+    )
 
 
 def _operational_hours(row_count: int, cfg: dict) -> int:

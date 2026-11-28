@@ -157,8 +157,9 @@ def generate_report(
         Path: path to the newest report_*.html in work_dir
 
     Side effects:
-        - Runs the full pipeline: appends to logs/data_quality.log and
-          writes .png files under work_dir/charts/
+        - Runs the full pipeline into work_dir with an isolated
+          quality log inside work_dir so logs/data_quality.log is not
+          bloated by demo refreshes.
 
     Assumptions:
         - csv_path exists and is readable
@@ -170,6 +171,7 @@ def generate_report(
             "pass --file to point at it."
         )
 
+    temp_log = work_dir / "data_quality.log"
     try:
         subprocess.run(
             [
@@ -178,6 +180,7 @@ def generate_report(
                 "--schema", schema,
                 "--format", "html",
                 "--output", str(work_dir),
+                "--log-path", str(temp_log),
             ],
             check=True,
             cwd=config.PROJECT_ROOT,

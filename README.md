@@ -7,33 +7,11 @@
 ![License](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)
 ![Tests](https://github.com/Blvckpanda/energy-data-dashboard/actions/workflows/tests.yml/badge.svg)
 
-**[▶ View the live demo report](https://blvckpanda.github.io/energy-data-dashboard/)**
-— a real 50,530-row wind-turbine SCADA run (50,530 rows analysed,
-IEC 61400-12-1-style 0.5 m/s binned power curve, all charts embedded),
-served via GitHub Pages.
+**[▶ View the live demo report](https://blvckpanda.github.io/energy-data-dashboard/)**: a real 50,530-row wind-turbine SCADA run (IEC 61400-12-1-style 0.5 m/s binned power curve, all charts embedded), served on GitHub Pages.
 
-A registry-driven, multi-schema Python pipeline that ingests operational SCADA data
-from CSV files — Wind Turbine, Solar Power Generation (with its plant
-weather sensors), or Hydro Turbine — cleans and validates it, runs
-structured analysis including
-anomaly detection, and exports a multi-sheet Excel report and a
-self-contained shareable HTML report, both with embedded charts and
-plain-English summaries. The pipeline computes efficiency against
-reference benchmarks, measures a wind power curve binned in IEC
-61400-12-1 style at 0.5 m/s intervals, reports solar's AC/DC
-conversion ratio under an honest interim label, generates
-time-series and distribution
-visualisations, flags anomalous readings using statistical and
-rolling-window methods, and maintains an append-only audit log keyed
-by run ID across every execution — directly mirroring data workflows
-used in real energy operations. The measured power curve is
-cross-checked against an independent IEC-style binned implementation
-(vendored OpenOA IEC algorithm plus a pandas reference): 0.000% mean
-absolute difference over all 43 operational bins (0 to 25 m/s,
-at least 6 samples each); see `context/power-curve-crosscheck.md`.
-Built as a self-directed portfolio
-project to demonstrate practical ETL, data cleaning, analysis, and
-reporting skills using industry-standard Python tooling.
+This registry-driven Python pipeline ingests operational SCADA CSV files (Wind Turbine, Solar Power Generation with plant weather sensors, or Hydro Turbine). It cleans and validates each file, runs anomaly detection, and exports a multi-sheet Excel workbook and a self-contained HTML report with embedded charts and plain-English summaries.
+
+The pipeline computes efficiency against reference benchmarks, measures a wind power curve on IEC 61400-12-1:2022 centred 0.5 m/s bins (`[v - 0.25, v + 0.25)`), converts interval power to daily energy (kWh), flags implausible solar AC/DC scaling (with an explicit `--dc-scale` option), and writes an append-only audit log keyed by run ID. Its power-curve binning arithmetic is cross-checked against an independent OpenOA-style numpy implementation and a separate pandas reference on the same operational frame (0.000% mean absolute difference across all 43 bins with 6+ samples, 0 to 25 m/s; SCADA deviations from a full IEC test campaign are disclosed in `context/power-curve-crosscheck.md`).
 
 ---
 
@@ -47,25 +25,13 @@ reporting skills using industry-standard Python tooling.
 
 ## Live Demo
 
-The **[live demo](https://blvckpanda.github.io/energy-data-dashboard/)**
-is the pipeline's self-contained HTML report for the real wind
-SCADA dataset, committed at `docs/index.html` and served by GitHub
-Pages (branch `main`, path `/docs`). It is a build artefact, not
-source code — refresh it with one command (requires a local copy of
-the gitignored dataset in `data/turbine.csv`):
+The **[live demo](https://blvckpanda.github.io/energy-data-dashboard/)** is the pipeline's self-contained HTML report for the real wind SCADA dataset, committed at `docs/index.html` and served by GitHub Pages (branch `main`, path `/docs`). Refresh it with one command (requires the gitignored dataset in `data/turbine.csv`):
 
 ```bash
 python scripts/refresh_demo.py        # regenerate, stamp and overwrite
 ```
 
-The script runs the real CLI, copies the report over `docs/index.html`,
-and stamps it with the git SHA that produced it. It never touches the
-project's `output/` directory — the report is built in a temporary one.
-CI enforces freshness: the **Live demo freshness** workflow fails any
-commit that changes report-producing code (any `*.py` or
-`requirements*.txt`) without regenerating the demo.
-
-```
+The script runs the CLI in a temporary folder with an isolated quality log, copies the HTML report over `docs/index.html`, and stamps it with the producing git SHA without touching `output/` or `logs/data_quality.log`. GitHub Actions CI fails any commit that changes report-producing code without regenerating the demo.
 
 ## Stack
 
@@ -77,7 +43,7 @@ commit that changes report-producing code (any `*.py` or
 | Excel export | openpyxl 3.x            | Workbook assembly, sheet writing, image embed |
 | HTML export  | base64 (stdlib)         | Self-contained single-file report generation  |
 | Testing      | pytest                  | Automated regression coverage                 |
-| CLI          | argparse (stdlib)      | Argument parsing — no extra dependency        |
+| CLI          | argparse (stdlib)      | Argument parsing (no extra dependency)        |
 
 ---
 
@@ -184,10 +150,7 @@ capacity-normalized calculation.
 | `Generated_Power (kW)` | float |
 | `Theoretical_Potential (kW)` | float |
 
-No public dataset is bundled — synthetic hydro CSVs (10-minute
-intervals, same date format as wind) work out of the box. Hydro exists
-to prove the registry design: adding it required zero changes to any
-pipeline module.
+No public dataset is bundled. Synthetic hydro CSVs (10-minute intervals, same date format as wind) work out of the box. Hydro exists to prove the registry design: adding it required zero changes to any pipeline module.
 
 ## Run with Docker
 
@@ -223,7 +186,7 @@ docker run --rm \
 
 ## Usage
 
-**Single file (wind schema — default):**
+**Single file (wind schema, default):**
 
 ```bash
 python main.py --file data/turbine.csv
@@ -233,6 +196,7 @@ python main.py --file data/turbine.csv
 
 ```bash
 python main.py --file data/solar.csv --schema solar
+python main.py --file data/solar.csv --schema solar --dc-scale 0.1  # explicit scale for Kaggle Plant 1's 10x DC export
 python main.py --file data/hydro.csv --schema hydro
 ```
 
@@ -245,7 +209,7 @@ python main.py \
   --schema solar_weather
 ```
 
-**Batch mode — process all CSVs in a folder:**
+**Batch mode (process all CSVs in a folder):**
 
 ```bash
 python main.py --folder data/ --schema wind
@@ -264,65 +228,58 @@ python main.py --file data/turbine.csv --format both   # Excel + HTML
 python main.py --help
 ```
 
-**Example terminal output:**
+**Example terminal output (real `data/turbine.csv` run):**
 
 ```
-[LOAD] 52,608 rows × 5 columns
-[WARN] Date format inferred — verify output timestamps
-[CLEAN] 52,608 rows in → 52,543 rows clean (65 dropped)
-[ANALYSE] 3,226 rows excluded from efficiency (zero theoretical or non-positive output)
+[LOAD] 50,530 rows × 5 columns
+[CLEAN] 50,530 rows in → 50,530 rows clean (0 dropped)
+[ANALYSE] 11,263 rows excluded from efficiency_ratio (zero reference or non-positive output)
+[ANALYSE] Measured power curve: 45 bins of 0.5 (m/s); 43 meet the data-sufficiency minimum (3+ samples)
 [ANALYSE]
-[DETECT] 47 anomalies flagged (12 threshold, 35 rolling window)
+...
+[DETECT] 18,896 anomalies flagged (0 threshold, 18896 rolling window)
 [VISUALISE]
   Chart saved → output\charts\power_trend.png
   Chart saved → output\charts\wind_scatter.png
   Chart saved → output\charts\monthly_bar.png
   Chart saved → output\charts\anomaly_timeline.png
 [EXPORT]
-Report saved → output\report_2026-07-30.xlsx
+Report saved → output\report_2026-11-28.xlsx
+Report saved → output\report_2026-11-28.html
 ```
 
-(The `[WARN]` line appears whenever the date column needs the
-fallback parser — it fires on the real wind dataset. A second run on
-the same day writes `report_2026-07-30_1.xlsx` — reports are never
-overwritten.)
+(Timestamps are parsed strictly against each schema's registered date formats — never silently guessed with `format="mixed"`. A second run on the same day writes `report_2026-11-28_1.xlsx` so existing reports are never overwritten. Pass `--log-path` to direct audit entries to a custom log file.)
 
 ---
 
 ## Output
 
-**`output/report_YYYY-MM-DD.xlsx`** — Excel workbook with seven base
-sheets (eight for schemas that enable the measured power curve):
+**`output/report_YYYY-MM-DD.xlsx`**: Excel workbook with seven base sheets (eight for schemas that enable the measured power curve):
 
 | Sheet | Contents |
 | ----- | -------- |
 | Summary | Narrative paragraph + headline statistics |
 | Clean Data | Full cleaned dataset, plain-English headers |
-| Trend Analysis | Monthly mean, daily total, and daily mean power |
+| Trend Analysis | Monthly mean power (kW) and daily energy output (kWh) |
 | Efficiency Analysis | Per-row efficiency/conversion ratios |
-| Plant Summary | Per-plant interval sums, mean irradiance, inverter count and normalized output (solar_weather only) |
-| Power Curve (IEC 61400-12-1 style) | Measured binned power curve (wind schema) |
+| Plant Summary | Per-plant interval sums, mean irradiance, temperatures, inverter count and normalized output (solar_weather only) |
+| Power Curve (IEC 61400-12-1) | Measured binned power curve on centred 0.5 m/s bins (wind schema) |
 | Charts | All four embedded chart images |
 | Anomaly Report | Flagged anomalous readings with detection method |
 | Data Quality Log | Cleaning decisions for this run, keyed by `run_id` |
 
-**`output/report_YYYY-MM-DD.html`** — self-contained single-file
-report with the same narrative, statistics, anomaly summary, data
-quality note, measured power-curve table (where the schema enables
-it), and charts embedded as base64 images. Opens offline, shareable
-as one file, deployable to GitHub Pages.
+**`output/report_YYYY-MM-DD.html`**: self-contained single-file report with HTML-escaped data fields, narrative, KPI cards, daily Plant Summary roll-up for large runs, anomaly summary, data quality note, measured power-curve table (where enabled), and charts embedded as base64 images. Opens offline, shareable as one file, deployable to GitHub Pages.
 
-**`output/charts/`** — four standalone chart images:
+**`output/charts/`**: four standalone chart images:
 
 | File | Chart |
 | ---- | ----- |
-| `power_trend.png` | Daily power output over time |
-| `wind_scatter.png` | Output vs secondary metric, with reference line |
+| `power_trend.png` | Daily energy output (kWh) over time |
+| `wind_scatter.png` | Output vs driver metric, with reference line |
 | `monthly_bar.png` | Monthly mean power output |
 | `anomaly_timeline.png` | Power trend with anomalies highlighted |
 
-**`logs/data_quality.log`** — append-only CSV audit log, keyed by
-`run_id` and `run_timestamp` across every run.
+**`logs/data_quality.log`**: append-only CSV audit log, keyed by `run_id` and `run_timestamp` across every run.
 
 ---
 
@@ -333,7 +290,7 @@ The pipeline is registry-driven and multi-schema, driven by a
 `config.py` that tells every module which columns, thresholds,
 labels, analysis interval, scatter reference, and distribution
 method apply for the active `--schema`. Adding a schema (hydro was
-third) costs one registry entry — no pipeline module changes. Each
+third) costs one registry entry with no pipeline module changes. Each
 module owns exactly one responsibility and is independently
 importable. `main.py` is the only file that imports from all other
 modules.
@@ -363,7 +320,7 @@ visualise.py ── Trend · Scatter · Bar · Anomaly timeline → *.png
 
 **Invariants the codebase never violates:**
 - Input files in `data/` are never modified
-- `logs/data_quality.log` is append-only — never truncated
+- `logs/data_quality.log` is append-only (never truncated)
 - No column name, path, threshold, label, or schema branch exists
   outside `config.py`
 - No Python traceback ever reaches the user
@@ -380,12 +337,13 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-83 tests cover schema validation (including registry integrity),
-cleaning rules, efficiency exclusion logic, IEC-style power-curve
-binning and data sufficiency, anomaly detection, narrative
-construction, chart generation, both report exporters, batch mode,
-and end-to-end runs for every registered schema — all on synthetic
-data, no dataset required.
+130 tests cover schema validation (including registry integrity and Excel
+sheet-title limits), strict date parsing, cleaning rules, solar AC/DC
+plausibility and explicit scaling, daily energy kWh conversion, IEC-centred
+power-curve binning, anomaly detection, narrative construction, chart
+generation, HTML escaping and both report exporters, batch mode, and
+end-to-end runs for every registered schema (all on synthetic data, no
+dataset required).
 
 ## Linting
 
@@ -442,7 +400,7 @@ energy-data-dashboard/
 
 ## Development Process
 
-This project was built using a spec-driven, incremental workflow —
+This project was built using a spec-driven, incremental workflow:
 fourteen build units, each fully specified before any code was
 written, with explicit done-when checklists and architecture
 invariants enforced throughout. The original unit specs, workflow
@@ -455,4 +413,4 @@ decisions log.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT (see [LICENSE](LICENSE)).

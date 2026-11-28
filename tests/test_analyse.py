@@ -137,6 +137,53 @@ def test_power_curve_absent_without_registry_opt_in(request, schema, df_fixture)
     assert "power_curve" not in results
 
 
+def test_daily_converts_interval_power_to_kwh(wind_df, solar_df, tmp_path):
+    """Daily total integrates kW over interval_minutes/60 to produce kWh."""
+    log_path = tmp_path / "data_quality.log"
+    clean_w, _ = clean.clean(wind_df, schema="wind", log_path=log_path)
+    res_w = analyse.analyse(clean_w, schema="wind")
+    expected_w = clean_w[config.COL_ACTIVE_POWER].sum() * (10.0 / 60.0)
+    assert res_w["daily"][config.COL_ACTIVE_POWER].iloc[0] == pytest.approx(
+        expected_w
+    )
+
+    clean_s, _ = clean.clean(solar_df, schema="solar", log_path=log_path)
+    res_s = analyse.analyse(clean_s, schema="solar")
+    expected_s = clean_s[config.COL_AC_POWER].sum() * (15.0 / 60.0)
+    assert res_s["daily"][config.COL_AC_POWER].iloc[0] == pytest.approx(
+        expected_s
+    )
+
+
+def test_wind_distribution_uses_fixed_compass_edges_including_zero(
+    wind_df, tmp_path
+):
+    """Wind direction bins span fixed 0-360° edges and include both 0° and 360°."""
+    df = wind_df.copy()
+    df.loc[0, config.COL_WIND_DIRECTION] = 0.0
+    df.loc[1, config.COL_WIND_DIRECTION] = 360.0
+    clean_df, _ = clean.clean(
+        df, schema="wind", log_path=tmp_path / "data_quality.log"
+    )
+    dist = analyse.analyse(clean_df, schema="wind")["distribution"]
+    assert len(dist) == config.WIND_DIRECTION_BINS
+    assert 0.0 in dist.index[0]
+    assert dist.index[0].right == pytest.approx(22.5)
+    assert dist.index[-1].right == pytest.approx(360.0)
+    assert int(dist["count"].sum()) == len(clean_df)
+
+
+def test_power_curve_bins_are_iec_centred(wind_df, tmp_path):
+    """IEC 61400-12-1:2022 bins are centred on integer multiples of 0.5 m/s."""
+    clean_df, _ = clean.clean(
+        wind_df, schema="wind", log_path=tmp_path / "data_quality.log"
+    )
+    curve = analyse.analyse(clean_df, schema="wind")["power_curve"]
+    for interval in curve.index:
+        centre = (interval.left + interval.right) / 2.0
+        assert round(centre * 2) == pytest.approx(centre * 2)
+
+
 def test_power_curve_empty_when_no_operational_rows(wind_df):
     """Nothing operational → an empty curve frame, not a crash."""
     df = wind_df.copy()

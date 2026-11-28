@@ -36,9 +36,9 @@ full run lineage.
    entries appear in the report.
 5. Keep every schema-specific behaviour registry-driven — proven by
    the third schema (hydro) requiring zero pipeline-module changes.
-6. Serve as a portfolio artefact with a green CI gate (ruff lint +
-   112-test pytest suite across Python 3.10/3.11) and a reproducible
-   Docker run.
+6. Serve as a portfolio artefact and practical operations tool with a
+   green CI gate (ruff lint + 130-test pytest suite across Python
+   3.10/3.11) and a reproducible Docker run.
 
 ## Core User Flow
 
@@ -70,85 +70,108 @@ and a distribution spec (`bins` or `group_mean`).
 
 | Schema | Dataset shape | Ratio | Distribution | Interval |
 | ------ | ------------- | ----- | ------------ | -------- |
-| `wind` | Wind Turbine SCADA (5 columns) | efficiency vs theoretical power curve | 16 wind-direction bins | 10 min |
-| `solar` | Solar Power Generation (7 columns, per-inverter) | DC→AC conversion | mean/count per inverter | 15 min |
+| `wind` | Wind Turbine SCADA (5 columns) | efficiency vs theoretical power curve + IEC 61400-12-1:2022 centred 0.5 m/s measured curve | 16 fixed `0–360°` wind-direction bins | 10 min |
+| `solar` | Solar Power Generation (7 columns, per-inverter) | DC→AC conversion (with plausibility flagging & explicit `--dc-scale`) | mean/count per inverter | 15 min |
+| `solar_weather` | Two-file solar generation + plant weather sensors (joined on `PLANT_ID`, `DATE_TIME`) | plant irradiance-normalized output (kW per W/m²); gated PR when `nameplate_kw` is set | mean/count per inverter | 15 min |
 | `hydro` | Hydro turbine SCADA (4 columns) | generated vs theoretical potential | flow-rate bins | 10 min |
 
 ## Features
 
 ### Data Ingestion
-- Load a single CSV via `--file`, or all CSVs in a folder via
-  `--folder` (batch mode; malformed files skipped with `[SKIP]`).
+- Load a single CSV via `--file`, a generation + weather pair via
+  `--file` + `--weather-file` (`solar_weather`), or all CSVs in a folder
+  via `--folder` (batch mode; malformed files skipped with `[SKIP]`).
 - Validate required columns per schema before any processing;
   plain-English error listing missing columns on failure.
 
 ### Data Cleaning
-- Deduplicate → coerce numerics → null strategy (drop critical,
-  median-fill non-critical) → datetime parse (registry format, with
-  `mixed` fallback and `[WARN]` notice).
-- All decisions appended to the append-only quality log with
-  `run_id` and `run_timestamp`.
+- Deduplicate → coerce numerics → explicit `--dc-scale` (solar schemas
+  only, audited) → null strategy (drop critical, median-fill scalar
+  non-critical, flag circular/cumulative nulls without filling) → strict
+  registered-format datetime parse (no silent `mixed` guessing) → solar
+  AC/DC plausibility check.
+- All decisions appended to the append-only quality log (`--log-path`,
+  defaulting to `logs/data_quality.log`) with `run_id` and
+  `run_timestamp`.
 
 ### Analysis
-- Summary statistics, per-row efficiency/conversion ratio (computed
-  only on operational rows — excluded count printed), monthly mean,
-  daily total, daily mean, and registry-dispatched distribution
-  analysis.
+- Summary statistics (all-interval and operational-only means), per-row
+  efficiency/conversion ratio (computed only on operational rows —
+  excluded count printed), IEC 61400-12-1:2022 centred 0.5 m/s measured
+  power curve (wind), plant-interval aggregation (`solar_weather`),
+  monthly mean power (kW), daily total energy (kWh), daily mean power
+  (kW), and registry-dispatched distribution analysis.
 
 ### Anomaly Detection
 - Two registry-driven methods on the primary power column: static
   threshold (> 2σ) and sustained-drop rolling window (36 intervals,
   20% below the operational mean). Thresholds in `config.py`.
+  *(Planned redesign in PR 2: expected-power residuals, curtailment/
+  downtime capture, and solar inverter peer comparison.)*
 
 ### Visualisation
-- Four charts per run: daily total trend, scatter with registry
-  reference line, monthly mean bars, and an anomaly timeline drawn
+- Four charts per run: daily energy trend (kWh), scatter with registry
+  reference line (measured IEC curve for wind, theoretical column for
+  hydro, 1:1 line for solar, irradiance slope on plant summary for
+  `solar_weather`), monthly mean bars, and an anomaly timeline drawn
   on the daily mean (anomaly points share the line's units).
 - Saved as `.png` under the output directory's `charts/` folder.
 
 ### Export
-- **Excel**: seven sheets — Summary (narrative + headline stats),
+- **Excel**: seven base sheets — Summary (narrative + headline stats),
   Clean Data, Trend Analysis, Efficiency Analysis, Charts (embedded),
-  Anomaly Report, Data Quality Log (filtered to this run's IDs).
+  Anomaly Report, Data Quality Log (filtered to this run's IDs) — plus
+  optional `Plant Summary` (`solar_weather`) and `Power Curve (IEC 61400-12-1)`
+  (wind, $\le$ 31 chars).
 - **HTML**: single self-contained file, charts base64-embedded,
-  with narrative, stats, anomaly summary, data-quality note, and
-  charts — opens offline, deployable to GitHub Pages.
+  HTML-escaped data fields, narrative, KPI cards, daily Plant Summary
+  roll-up for large runs, anomaly summary, data-quality note, measured
+  power curve, and charts — opens offline, deployable to GitHub Pages.
 - Batch reports carry every source file's run ID; the Summary adds a
   Source Files Processed row.
 
 ### Tooling
-- CLI: `--file`, `--folder`, `--output`, `--schema` (registry-driven
-  choices), `--format excel|html|both`.
+- CLI: `--file`, `--folder`, `--weather-file`, `--dc-scale`,
+  `--log-path`, `--output`, `--schema` (registry-driven choices),
+  `--format excel|html|both`.
 - Docker: single reproducible container, host volumes for
   data/output/logs.
-- CI: ruff lint job gating a pytest matrix on Python 3.10/3.11.
+- CI: ruff lint job gating a pytest matrix on Python 3.10/3.11, plus a
+  scoped demo-freshness workflow.
 
 ## Scope
 
 ### In Scope
-- Wind, solar, and hydro SCADA ingestion (single file and batch)
+- Wind, solar, solar_weather, and hydro SCADA ingestion (single file and batch)
 - Registry-driven schema validation, cleaning, analysis, and export
 - Append-only quality logging with run lineage, surfaced in reports
-- Anomaly detection (threshold + rolling window) with report sheets
+- Anomaly detection with report sheets
 - Matplotlib/Seaborn chart generation (four charts per run)
 - Excel + self-contained HTML export
-- pytest suite (112 tests, fully synthetic data) with ruff gate in CI
+- pytest suite (130 tests, fully synthetic data) with ruff gate in CI
 - Docker packaging; `context/` reference documents
 
 ### Out of Scope
 - Live data feeds, API integrations, or database connectors
 - User accounts, authentication, or access control
 - Automated scheduling or task runners
-- Cloud hosting or deployment
-- A true IEC 61724 solar performance ratio (needs plane-of-array
-  irradiance data; the reported AC/DC conversion ratio is deliberately
-  labelled interim)
+- Unverified IEC 61724 performance-ratio claims when nameplate capacity
+  or sensor orientation is undocumented (calculation stays gated behind
+  `nameplate_kw`)
+- ML forecasting models (confirmed as a separate future companion repo
+  post-Streamlit UI so this repo stays lean and focused on ETL + reporting)
 
 ### Planned Inside the Scope
-- A thin Streamlit web UI in this repo, layered over the pipeline
-  core once extraction is done (direction confirmed 2026-11-05)
-- Wind-power forecasting benchmark: decision deferred until the UI
-  ships; it would consume the pipeline's cleaned output if split out
+- Operational anomaly detection redesign (power-curve residuals,
+  curtailment/downtime, solar inverter peer comparison — PR 2)
+- Python 3.11+ floor + full-chain `pipeline.py` facade (PR 3)
+- Thin Streamlit 1.67 web UI in this repo (`ui/app.py`, PR 4)
+
+### Planned Outside the Scope (Separate Companion Repo)
+- Wind/solar power forecasting benchmark consuming this pipeline's
+  cleaned output (ultra-short-term SCADA LightGBM vs. Persistence /
+  Smart Persistence and/or NWP-backed day-ahead forecasting) — deferred
+  until after the Streamlit UI ships.
 
 ## Success Criteria
 

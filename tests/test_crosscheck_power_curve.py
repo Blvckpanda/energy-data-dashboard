@@ -65,8 +65,9 @@ def test_implementations_agree_on_identical_bins():
 def test_table_reports_zero_difference_for_identical_bins():
     """Every compared bin reports 0% difference for both independent
     implementations when the pipeline curve is the target."""
+    # Six readings inside the IEC-centred 3.0 m/s bin [2.75, 3.25)
     df = _wind_frame(
-        ws=[3.01, 3.24, 3.49, 3.99, 3.02, 3.36, 3.5, 3.1],
+        ws=[2.80, 2.95, 3.01, 3.10, 3.18, 3.24, 3.50, 3.12],
         power=[10.0, 20.0, 30.0, 40.0, 25.0, 35.0, 45.0, 15.0],
     )
     cfg = config.SCHEMA_REGISTRY["wind"]
@@ -81,7 +82,7 @@ def test_table_reports_zero_difference_for_identical_bins():
 def test_under_sampled_bins_are_dropped():
     """Bins below MIN_SAMPLES samples stay out of the comparison."""
     df = _wind_frame(
-        ws=[3.01, 3.24, 3.49, 3.99, 4.01, 4.49],
+        ws=[2.80, 3.01, 3.24, 3.99, 4.01, 4.49],
         power=[10.0, 20.0, 30.0, 40.0, 50.0, 60.0],
     )
     cfg = config.SCHEMA_REGISTRY["wind"]
@@ -89,15 +90,13 @@ def test_under_sampled_bins_are_dropped():
     table = cc.build_crosscheck_table(operational, cfg)
 
     assert (table["samples"] >= cc.MIN_SAMPLES).all()
-    # 5 of the 6 rows land in [3.0, 3.5); that bin is dropped, and the
-    # single-sample tail bins are dropped too
     assert table.empty
 
 
 def test_out_of_range_bins_are_dropped():
     """Bins outside the common wind-speed range are not compared."""
     df = _wind_frame(
-        ws=[25.01, 25.49, 25.01, 25.49, 25.01, 25.49, 25.01, 25.49],
+        ws=[25.30, 25.49, 25.30, 25.49, 25.30, 25.49, 25.30, 25.49],
         power=[70.0, 80.0, 70.0, 80.0, 70.0, 80.0, 70.0, 80.0],
     )
     cfg = config.SCHEMA_REGISTRY["wind"]

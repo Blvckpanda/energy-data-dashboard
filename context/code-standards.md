@@ -72,10 +72,11 @@
   - `column`: the column the issue was found in (or `"row"` for
     whole-row operations like deduplication)
   - `issue_type`: one of `duplicate`, `null`, `type_coercion`,
-    `date_parse_failure`
+    `date_parse_failure`, `alternate_date_format`, `scale_plausibility`,
+    `unit_scaling`
   - `row_count`: number of rows affected
   - `action_taken`: one of `dropped`, `filled_median`, `coerced`,
-    `flagged`
+    `flagged`, `scaled`
 - Log entries are appended as CSV rows to `logs/data_quality.log`.
   The file is never truncated. If the file does not exist, create
   it with a header row on first write.
@@ -97,16 +98,19 @@
 
 ## Date Parsing
 
-- Always attempt the primary format first:
-  `pd.to_datetime(series, format=config.DATE_FORMAT)`
-  where `DATE_FORMAT = "%Y-%m-%d %H:%M:%S"`.
-- If the primary parse raises an exception, re-attempt with
-  `pd.to_datetime(series, infer_datetime_format=True)`.
-- If the fallback fires, print a terminal warning immediately:
-  `[WARN] Date format inferred — verify output timestamps`
-- If both fail, raise a descriptive error and exit. Do not silently
-  produce a column of NaT values.
-- After parsing, the `COL_DATETIME` column must be dtype `datetime64`
+- Parse strictly per file against the schema's registered `date_format`
+  first, then each layout in `alternate_date_formats` (using
+  `pd.to_datetime(series, format=fmt, errors="coerce")` and accepting a
+  layout only when every row parses cleanly).
+- Never fall back to `format="mixed"` or `infer_datetime_format`: silent
+  inference swaps day and month on day-first dates (`01`–`12`), corrupting
+  time-series order and monthly aggregates.
+- If an alternate registered format is used, print a `[CLEAN]` notice
+  and log `issue_type="alternate_date_format"` with the full row count.
+- If no registered format fits the entire column, raise a descriptive
+  `SystemExit` listing the attempted formats and sample raw values. Do
+  not silently drop or produce `NaT` values.
+- After parsing, the schema's `datetime_col` must be dtype `datetime64`
   before the DataFrame is passed to any downstream module.
 
 ## Efficiency Calculations

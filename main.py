@@ -37,6 +37,26 @@ import visualise
 POST_CLEAN_STAGES = (analyse.analyse, detect.detect, visualise.visualise)
 
 
+def _configure_stdio() -> None:
+    """
+    Ensure stdout and stderr handle UTF-8 cleanly on all platforms.
+
+    Windows terminals and redirected pipes often default to cp1252,
+    which raises UnicodeEncodeError on stage arrows ('→') and units
+    ('×', '°', '²'). Reconfiguring to UTF-8 with 'replace' fallback
+    prevents console crashes without altering output content.
+
+    Returns:
+        None
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+
+
 def _print_clean_summary(rows_before: int, rows_after: int) -> None:
     """
     Print the [CLEAN] stage summary line shared by both run modes.
@@ -82,21 +102,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     Returns:
         argparse.Namespace with attributes:
-            file   (Path | None): path to a single CSV file
-            folder (Path | None): path to a folder of CSV files
-            output (Path):        path to the output directory
-            schema (str):         a schema name from
-                                  config.SCHEMA_REGISTRY
-            format (str):         "excel", "html", or "both"
+            file         (Path | None): path to a single CSV file
+            folder       (Path | None): path to a folder of CSV files
+            output       (Path):        path to the output directory
+            schema       (str):         a schema name from
+                                        config.SCHEMA_REGISTRY
+            format       (str):         "excel", "html", or "both"
             weather_file (Path | None): plant-level weather sensor CSV,
-                                  required only for solar_weather
+                                        required only for solar_weather
+            dc_scale     (float):       explicit multiplier for DC power
+                                        (default 1.0)
+            log_path     (Path | None): optional override for the
+                                        append-only quality log path
     """
     parser = argparse.ArgumentParser(
         prog="main.py",
         description=(
             "Energy Operations Data Dashboard — "
             "ingest SCADA CSV data, clean it, analyse it, "
-            "and export a multi-sheet Excel report."
+            "and export Excel and/or HTML reports."
         ),
     )
     parser.add_argument(
@@ -124,7 +148,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=sorted(config.SCHEMA_REGISTRY.keys()),
         default="wind",
         help="SCADA schema to use (choices from config.SCHEMA_REGISTRY; "
-            "default: wind).",
+             "default: wind).",
     )
     parser.add_argument(
         "--weather-file",
@@ -132,6 +156,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         metavar="WEATHER",
         help="Path to the plant-level weather sensor CSV. Required for "
              "--schema solar_weather; not valid for any other schema.",
+    )
+    parser.add_argument(
+        "--dc-scale",
+        type=float,
+        default=1.0,
+        metavar="FACTOR",
+        help="Explicit multiplier for DC power before analysis (default: 1.0). "
+             "Valid only for solar schemas (e.g. 0.1 for Kaggle Solar Plant 1 "
+             "where DC_POWER is exported at ~10x AC scale).",
+    )
+    parser.add_argument(
+        "--log-path",
+        type=Path,
+        default=None,
+        metavar="LOG",
+        help="Optional path to the append-only data quality log "
+             "(defaults to logs/data_quality.log).",
     )
     parser.add_argument(
         "--format",
@@ -148,6 +189,8 @@ def run_single(
     schema: str,
     fmt: str,
     weather_file: Path | None = None,
+    dc_scale: float = 1.0,
+    log_path: Path | None = None,
 ) -> None:
     """
     Run the full pipeline on a single CSV file.
@@ -171,12 +214,14 @@ def run_single(
         fmt (str): report format — "excel", "html", or "both"
         weather_file (Path | None): plant-level weather sensor CSV,
             required only when the schema declares a weather contract
+        dc_scale (float): explicit multiplier for DC power (default 1.0)
+        log_path (Path | None): optional quality-log path override
 
     Returns:
         None
 
     Side effects:
-        - Appends entries to logs/data_quality.log
+        - Appends entries to the quality log (config.LOG_PATH by default)
         - Writes .png files to output_dir/charts/
         - Writes one or more report files to output_dir
     """
@@ -210,17 +255,26 @@ def run_single(
 
     try:
         rows_before = len(raw_df)
-        clean_df, run_id = clean.clean(raw_df, schema)
+        clean_df, run_id = clean.clean(
+            raw_df, schema, dc_scale=dc_scale, log_path=log_path
+        )
         _print_clean_summary(rows_before, len(clean_df))
     except SystemExit:
         raise
     except Exception as e:
         sys.exit(f"Unexpected error during cleaning: {e}")
 
-    _run_pipeline(clean_df, run_id, output_dir, schema, fmt)
+    _run_pipeline(clean_df, run_id, output_dir, schema, fmt, log_path=log_path)
 
 
-def run_batch(folder_path: Path, output_dir: Path, schema: str, fmt: str) -> None:
+def run_batch(
+    folder_path: Path,
+    output_dir: Path,
+    schema: str,
+    fmt: str,
+    dc_scale: float = 1.0,
+    log_path: Path | None = None,
+) -> None:
     """
     Run the pipeline on all .csv files in a folder.
 
@@ -243,12 +297,14 @@ def run_batch(folder_path: Path, output_dir: Path, schema: str, fmt: str) -> Non
                            and charts to
         schema (str): a schema name from config.SCHEMA_REGISTRY
         fmt (str): report format — "excel", "html", or "both"
+        dc_scale (float): explicit multiplier for DC power (default 1.0)
+        log_path (Path | None): optional quality-log path override
 
     Returns:
         None
 
     Side effects:
-        - Appends entries to logs/data_quality.log (one set per file)
+        - Appends entries to the quality log (one set per file)
         - Writes .png files to output_dir/charts/
         - Writes one or more consolidated report files to output_dir
     """
@@ -290,7 +346,9 @@ def run_batch(folder_path: Path, output_dir: Path, schema: str, fmt: str) -> Non
         # ── CLEAN (per file) ──────────────────────────────────────
         try:
             rows_before = len(raw_df)
-            clean_df, run_id = clean.clean(raw_df, schema)
+            clean_df, run_id = clean.clean(
+                raw_df, schema, dc_scale=dc_scale, log_path=log_path
+            )
             _print_clean_summary(rows_before, len(clean_df))
             run_ids.append(run_id)
         except SystemExit as e:
@@ -318,7 +376,9 @@ def run_batch(folder_path: Path, output_dir: Path, schema: str, fmt: str) -> Non
     print(f"[BATCH] Consolidated: {len(consolidated_df):,} total rows "
           f"from {len(run_ids)} file(s)")
 
-    _run_pipeline(consolidated_df, run_ids, output_dir, schema, fmt)
+    _run_pipeline(
+        consolidated_df, run_ids, output_dir, schema, fmt, log_path=log_path
+    )
 
 
 def _run_pipeline(
@@ -327,6 +387,7 @@ def _run_pipeline(
     output_dir: Path,
     schema: str,
     fmt: str,
+    log_path: Path | None = None,
 ) -> None:
     """
     Run the shared post-clean stages: ANALYSE → DETECT → VISUALISE
@@ -345,6 +406,7 @@ def _run_pipeline(
         output_dir (Path): directory to write the report and charts to
         schema (str): a schema name from config.SCHEMA_REGISTRY
         fmt (str): "excel", "html", or "both"
+        log_path (Path | None): optional quality-log path override
 
     Returns:
         None
@@ -403,6 +465,7 @@ def _run_pipeline(
                 run_ids=run_ids,
                 output_dir=output_dir,
                 schema=schema,
+                log_path=log_path,
             )
             print(f"Report saved → {report_path}")
         if fmt in ("html", "both"):
@@ -413,6 +476,7 @@ def _run_pipeline(
                 schema=schema,
                 output_dir=output_dir,
                 run_ids=run_ids,
+                log_path=log_path,
             )
             print(f"Report saved → {html_path}")
     except SystemExit:
@@ -426,6 +490,7 @@ def main() -> None:
     Orchestrate the pipeline. Dispatches to run_single() or
     run_batch() based on which flag was provided.
     """
+    _configure_stdio()
     args = parse_args()
 
     if args.file and args.folder:
@@ -444,9 +509,15 @@ def main() -> None:
         run_single(
             args.file, args.output, args.schema, args.format,
             weather_file=args.weather_file,
+            dc_scale=args.dc_scale,
+            log_path=args.log_path,
         )
     else:
-        run_batch(args.folder, args.output, args.schema, args.format)
+        run_batch(
+            args.folder, args.output, args.schema, args.format,
+            dc_scale=args.dc_scale,
+            log_path=args.log_path,
+        )
 
 
 if __name__ == "__main__":

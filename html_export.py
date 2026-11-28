@@ -16,6 +16,7 @@ Side effect: writes one .html file to the output directory.
 
 import base64
 import csv
+import html as html_lib
 from datetime import date
 from pathlib import Path
 
@@ -25,6 +26,11 @@ import config
 import narrative
 
 
+def _esc(value: object) -> str:
+    """Escape a value for safe insertion into HTML text or attributes."""
+    return html_lib.escape(str(value), quote=True)
+
+
 def export_html(
     clean_df: pd.DataFrame,
     results: dict[str, pd.DataFrame],
@@ -32,6 +38,7 @@ def export_html(
     schema: str,
     output_dir: Path,
     run_ids: list[str] | None = None,
+    log_path: Path | None = None,
 ) -> Path:
     """
     Generate and save the self-contained HTML report.
@@ -47,6 +54,8 @@ def export_html(
             single-file runs, one per file for batch runs. Used to
             include this run's quality-log entries as the report's
             Data Quality note. None omits the section.
+        log_path (Path | None): optional quality-log CSV path override;
+            defaults to config.LOG_PATH when None.
 
     Returns:
         Path: path to the saved .html file
@@ -58,7 +67,7 @@ def export_html(
     narrative_text = narrative.build_narrative(results, clean_df, schema)
     stats_html = _render_stats_cards(results, clean_df, cfg, run_ids)
     anomaly_html = _render_anomaly_summary(results)
-    quality_html = _render_quality_note(run_ids)
+    quality_html = _render_quality_note(run_ids, log_path=log_path)
     has_power_curve = "power_curve" in results
     has_plant_summary = "plant_summary" in results
     power_curve_html = (
@@ -71,9 +80,10 @@ def export_html(
     )
     images_b64 = [_encode_image(p) for p in chart_paths]
 
+    scatter_x_label = cfg.get("scatter_x_label", cfg["secondary_label"])
     chart_titles = [
-        "Daily Power Trend",
-        "Power vs Secondary Metric",
+        "Daily Energy Trend (kWh)",
+        f"{scatter_x_label} vs {cfg['primary_label']}",
         "Monthly Mean Power",
         "Power Output with Anomalies Highlighted",
     ]
@@ -100,7 +110,10 @@ def export_html(
     return out_path
 
 
-def _render_quality_note(run_ids: list[str] | None) -> str:
+def _render_quality_note(
+    run_ids: list[str] | None,
+    log_path: Path | None = None,
+) -> str:
     """
     Build the Data Quality note: cleaning decisions logged for the
     given run IDs, grouped by issue type and action taken.
@@ -108,19 +121,24 @@ def _render_quality_note(run_ids: list[str] | None) -> str:
     Parameters:
         run_ids (list[str] | None): current run UUIDs. None or empty
             yields a note saying no log data is attached.
+        log_path (Path | None): optional quality-log CSV path override;
+            defaults to config.LOG_PATH when None.
 
     Returns:
         str: HTML block, either a summary table or a plain paragraph
     """
-    run_ids = run_ids or []
-    if not run_ids or not config.LOG_PATH.exists():
+    target_log = config.LOG_PATH if log_path is None else Path(log_path)
+    normalized_ids = (
+        [run_ids] if isinstance(run_ids, str) else list(run_ids or [])
+    )
+    if not normalized_ids or not target_log.exists():
         return "<p>No data quality log entries are attached to this report.</p>"
 
-    with open(config.LOG_PATH, newline="", encoding="utf-8") as f:
+    with open(target_log, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         rows = [
             r for r in reader
-            if r.get(config.LOG_FIELD_RUN_ID) in run_ids
+            if r.get(config.LOG_FIELD_RUN_ID) in normalized_ids
             and int(r.get(config.LOG_FIELD_ROW_COUNT, 0) or 0) > 0
         ]
 
@@ -138,18 +156,22 @@ def _render_quality_note(run_ids: list[str] | None) -> str:
     action_labels = {
         "dropped": "rows dropped",
         "filled_median": "values filled with column median",
-        "coerced": "values coerced to numeric",
+        "coerced": "values coerced",
         "flagged": "rows flagged for review",
+        "scaled": "values explicitly scaled",
     }
     issue_labels = {
         "duplicate": "duplicate rows",
         "null": "missing values",
         "type_coercion": "non-numeric entries",
         "date_parse_failure": "date parsing failures",
+        "alternate_date_format": "alternate registered date format used",
+        "scale_plausibility": "implausible AC/DC power ratio",
+        "unit_scaling": "explicit DC power scaling applied",
     }
     rows_html = "".join(
-        f"<tr><td>{issue_labels.get(issue, issue)}</td>"
-        f"<td>{count:,} {action_labels.get(action, action)}</td></tr>"
+        f"<tr><td>{_esc(issue_labels.get(issue, issue))}</td>"
+        f"<td>{count:,} {_esc(action_labels.get(action, action))}</td></tr>"
         for (issue, action), count in sorted(counts.items())
     )
     return (
@@ -213,6 +235,9 @@ def _render_stats_cards(
     ratio_label = f"Mean {cfg['ratio_label']}"
 
     def _fmt(label: str, value: float | int) -> str:
+        """Format a headline KPI value for HTML display."""
+        if pd.isna(value):
+            return "—"
         if label == ratio_label:
             if cfg.get("ratio_is_percent", True):
                 return f"{value:.1f}%"
@@ -222,8 +247,8 @@ def _render_stats_cards(
         return f"{value:g}"
 
     cards = "".join(
-        f'<div class="kpi"><div class="kpi-label">{label}</div>'
-        f'<div class="kpi-value">{_fmt(label, value)}</div></div>'
+        f'<div class="kpi"><div class="kpi-label">{_esc(label)}</div>'
+        f'<div class="kpi-value">{_esc(_fmt(label, value))}</div></div>'
         for label, value in ratio_rows.items()
     )
     return f'<div class="kpi-band">{cards}</div>'
@@ -242,7 +267,7 @@ def _render_hero(cfg: dict) -> str:
     """
     return (
         "<header class=\"hero\">"
-        f"<h1>{cfg['asset_label']} Operations Report</h1>"
+        f"<h1>{_esc(cfg['asset_label'])} Operations Report</h1>"
         "<p class=\"hero-meta\">"
         f"Generated {date.today().isoformat()} "
         f"&middot; {cfg['interval_minutes']}-minute SCADA interval"
@@ -275,9 +300,9 @@ def _render_nav(has_power_curve: bool, has_plant_summary: bool = False) -> str:
     if has_plant_summary:
         links.insert(1, (config.PLANT_SUMMARY_SHEET_NAME, "plant-summary"))
     if has_power_curve:
-        links.insert(3, ("Power Curve", "power-curve"))
+        links.insert(-1, ("Power Curve", "power-curve"))
     items = "".join(
-        f'<a href="#{slug}">{label}</a>' for label, slug in links
+        f'<a href="#{slug}">{_esc(label)}</a>' for label, slug in links
     )
     return f'<nav class="section-nav">{items}</nav>'
 
@@ -298,7 +323,7 @@ def _render_anomaly_summary(results: dict) -> str:
 
     counts = anomalies["anomaly_type"].value_counts()
     parts = [
-        f"{count} {label.replace('_', ' ')}"
+        f"{count} {_esc(str(label).replace('_', ' '))}"
         for label, count in counts.items()
     ]
     return (
@@ -308,11 +333,12 @@ def _render_anomaly_summary(results: dict) -> str:
 
 def _render_plant_summary(plant_df: pd.DataFrame, cfg: dict) -> str:
     """
-    Build the plant-interval summary table.
+    Build the plant summary HTML section.
 
-    Headers come from narrative.plant_summary_headers — one definition
-    shared with the Excel sheet. Excluded intervals have a blank ratio,
-    never a filled or invented value.
+    Small runs (<= HTML_PLANT_SUMMARY_MAX_INTERVAL_ROWS) show every plant
+    interval directly. Larger multi-day runs aggregate to one row per
+    (plant, day) so the HTML report remains scannable, while full
+    interval-level detail stays in the Excel Plant Summary sheet.
 
     Parameters:
         plant_df (pd.DataFrame): analyse's plant-level result
@@ -324,10 +350,13 @@ def _render_plant_summary(plant_df: pd.DataFrame, cfg: dict) -> str:
     if plant_df.empty:
         return ""
 
+    if len(plant_df) > config.HTML_PLANT_SUMMARY_MAX_INTERVAL_ROWS:
+        return _render_daily_plant_summary(plant_df, cfg)
+
     headers = narrative.plant_summary_headers(cfg)
-    columns = list(headers)
+    columns = [col for col in headers if col in plant_df.columns]
     header_cells = "".join(
-        f"<th>{headers[col]}</th>" for col in columns
+        f"<th>{_esc(headers[col])}</th>" for col in columns
     )
 
     rows_html = ""
@@ -345,11 +374,83 @@ def _render_plant_summary(plant_df: pd.DataFrame, cfg: dict) -> str:
                 text = f"{value:,.2f}"
             else:
                 text = str(value)
-            cells.append(f"<td>{text}</td>")
+            cells.append(f"<td>{_esc(text)}</td>")
         rows_html += "<tr>" + "".join(cells) + "</tr>"
 
     return (
-        f'<h2 id="plant-summary">{config.PLANT_SUMMARY_SHEET_NAME}</h2>'
+        f'<h2 id="plant-summary">{_esc(config.PLANT_SUMMARY_SHEET_NAME)}</h2>'
+        '<div class="table-wrap">'
+        f"<table><thead><tr>{header_cells}</tr></thead>"
+        f"<tbody>{rows_html}</tbody></table>"
+        "</div>"
+    )
+
+
+def _render_daily_plant_summary(plant_df: pd.DataFrame, cfg: dict) -> str:
+    """
+    Render a compact daily roll-up of plant_df for large HTML reports.
+
+    Parameters:
+        plant_df (pd.DataFrame): interval-level plant summary
+        cfg (dict): schema config from config.SCHEMA_REGISTRY
+
+    Returns:
+        str: complete HTML section with a daily summary table
+    """
+    plant_col = cfg["plant_col"]
+    datetime_col = cfg["datetime_col"]
+    primary = cfg["primary_power_col"]
+    reference = cfg["reference_col"]
+    ratio = cfg["ratio_name"]
+    hours_per_interval = cfg["interval_minutes"] / 60.0
+
+    work = plant_df.copy()
+    work["_date"] = work[datetime_col].dt.date
+    daily = work.groupby([plant_col, "_date"], as_index=False).agg(
+        daily_energy=(primary, lambda s: float(s.sum()) * hours_per_interval),
+        mean_ref=(reference, "mean"),
+        peak_inverters=("inverter_count", "max"),
+        mean_ratio=(ratio, "mean"),
+    )
+
+    col_headers = [
+        cfg["display_names"].get(plant_col, "Plant ID"),
+        "Date",
+        config.DAILY_ENERGY_LABEL,
+        f"Mean {cfg['display_names'].get(reference, reference)}",
+        "Peak Inverters Reporting",
+        f"Mean {cfg['ratio_label']}",
+    ]
+    header_cells = "".join(f"<th>{_esc(h)}</th>" for h in col_headers)
+
+    rows_html = ""
+    for _, row in daily.iterrows():
+        ratio_txt = (
+            "" if pd.isna(row["mean_ratio"]) else f"{float(row['mean_ratio']):,.3f}"
+        )
+        ref_txt = (
+            "" if pd.isna(row["mean_ref"]) else f"{float(row['mean_ref']):,.1f}"
+        )
+        rows_html += (
+            "<tr>"
+            f"<td>{_esc(row[plant_col])}</td>"
+            f"<td>{_esc(row['_date'])}</td>"
+            f"<td>{float(row['daily_energy']):,.1f}</td>"
+            f"<td>{ref_txt}</td>"
+            f"<td>{int(row['peak_inverters'])}</td>"
+            f"<td>{ratio_txt}</td>"
+            "</tr>"
+        )
+
+    note = (
+        f"<p>Showing daily roll-up ({len(daily):,} plant-day rows from "
+        f"{len(plant_df):,} {cfg['interval_minutes']}-minute intervals). "
+        "Full interval rows are exported in the Excel workbook's "
+        f"{_esc(config.PLANT_SUMMARY_SHEET_NAME)} sheet.</p>"
+    )
+    return (
+        f'<h2 id="plant-summary">{_esc(config.PLANT_SUMMARY_SHEET_NAME)}</h2>'
+        f"{note}"
         '<div class="table-wrap">'
         f"<table><thead><tr>{header_cells}</tr></thead>"
         f"<tbody>{rows_html}</tbody></table>"
@@ -377,11 +478,11 @@ def _render_power_curve_table(power_curve_df: pd.DataFrame, cfg: dict) -> str:
     headers = narrative.power_curve_headers(cfg)
     bin_header = narrative.power_curve_bin_header(cfg)
 
-    header_cells = f"<th>{bin_header}</th>" + "".join(
-        f"<th>{label}</th>" for label in headers.values()
+    header_cells = f"<th>{_esc(bin_header)}</th>" + "".join(
+        f"<th>{_esc(label)}</th>" for label in headers.values()
     )
     rows_html = "".join(
-        f"<tr><td>{interval}</td>"
+        f"<tr><td>{_esc(interval)}</td>"
         + f"<td>{row['mean_secondary']:.2f}</td>"
         + f"<td>{row['mean_primary']:,.1f}</td>"
         + f"<td>{row['mean_reference']:,.1f}</td>"
@@ -391,7 +492,7 @@ def _render_power_curve_table(power_curve_df: pd.DataFrame, cfg: dict) -> str:
     )
     section = config.POWER_CURVE_SHEET_NAME
     return (
-        f'<h2 id="power-curve">{section}</h2>'
+        f'<h2 id="power-curve">{_esc(section)}</h2>'
         '<div class="table-wrap">'
         f"<table><thead><tr>{header_cells}</tr></thead>"
         f"<tbody>{rows_html}</tbody></table>"
@@ -434,11 +535,13 @@ def _build_html(
     Returns:
         str: complete, valid, self-contained HTML document
     """
-    schema_label = config.SCHEMA_REGISTRY[schema]["asset_label"]
+    schema_label = _esc(config.SCHEMA_REGISTRY[schema]["asset_label"])
     charts_html = "".join(
-        f'<div class="chart"><h3>{title}</h3><img src="{img}" alt="{title}"></div>'
+        f'<div class="chart"><h3>{_esc(title)}</h3>'
+        f'<img src="{img}" alt="{_esc(title)}"></div>'
         for title, img in zip(chart_titles, images_b64)
     )
+    safe_narrative = _esc(narrative_text)
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -515,7 +618,7 @@ def _build_html(
 <body>
   {hero_html}
   {nav_html}
-  <p id="summary" class="narrative">{narrative_text}</p>
+  <p id="summary" class="narrative">{safe_narrative}</p>
 
   <h2 id="headline-statistics">Headline Statistics</h2>
   {stats_cards_html}

@@ -34,7 +34,69 @@ def test_narrative_mentions_computed_hours_and_labels(wind_df):
     assert "wind turbine" in text
     assert "active power (kw)" in text.lower()
     assert config.COL_ACTIVE_POWER not in text          # no raw column key
-    assert "efficiency ratio" not in text.lower() or True  # label only
+    assert "efficiency_ratio" not in text               # no raw ratio key
+    assert "across all recorded intervals" in text
+    assert "during operational periods" in text
+
+
+def test_narrative_flags_implausible_solar_ac_dc_ratio(
+    solar_df, tmp_path, monkeypatch
+):
+    """A 10x DC scaling mismatch surfaces a plain-English warning."""
+    monkeypatch.setattr(config, "LOG_PATH", tmp_path / "data_quality.log")
+    df = solar_df.copy()
+    df[config.COL_DC_POWER] = df[config.COL_DC_POWER] * 10.0
+    results = _results_for(df, "solar")
+    clean_df, _ = clean.clean(df, schema="solar")
+    text = narrative.build_narrative(results, clean_df, "solar")
+    assert "Data-quality warning" in text
+    assert "--dc-scale" in text
+
+
+def test_narrative_solar_weather_singular_plant_and_daylight_hours(
+    tmp_path, monkeypatch
+):
+    """Single-plant solar_weather uses singular '1 plant' and excludes
+    nighttime NaN intervals from operational hours."""
+    monkeypatch.setattr(config, "LOG_PATH", tmp_path / "data_quality.log")
+    import analyse
+    import detect
+    import ingest
+
+    times = pd.date_range("2020-05-15 00:00", periods=8, freq="15min")
+    # 4 night intervals (irradiance 0) + 4 daylight intervals (0.6 kW/m2)
+    gen_rows = []
+    wx_rows = []
+    for idx, ts in enumerate(times):
+        daylight = idx >= 4
+        wx_rows.append({
+            config.COL_SOLAR_DATETIME: ts.strftime(config.SOLAR_DATE_FORMAT),
+            config.COL_PLANT_ID: "4135001",
+            config.COL_SOURCE_KEY: "S1",
+            config.COL_IRRADIATION: 0.6 if daylight else 0.0,
+            config.COL_AMBIENT_TEMPERATURE: 25.0,
+            config.COL_MODULE_TEMPERATURE: 35.0,
+        })
+        gen_rows.append({
+            config.COL_SOLAR_DATETIME: ts.strftime(config.SOLAR_DATE_FORMAT),
+            config.COL_PLANT_ID: "4135001",
+            config.COL_SOURCE_KEY: "INV1",
+            config.COL_DC_POWER: 110.0 if daylight else 0.0,
+            config.COL_AC_POWER: 100.0 if daylight else 0.0,
+            config.COL_DAILY_YIELD: 100.0,
+            config.COL_TOTAL_YIELD: 1000.0,
+        })
+
+    merged = ingest.merge_solar_weather(
+        pd.DataFrame(gen_rows), pd.DataFrame(wx_rows)
+    )
+    clean_df, _ = clean.clean(merged, schema="solar_weather")
+    results = analyse.analyse(clean_df, schema="solar_weather")
+    results["anomalies"] = detect.detect(clean_df, schema="solar_weather")
+    text = narrative.build_narrative(results, clean_df, "solar_weather")
+
+    # 4 active 15-minute intervals = 1 hour (not 2 hours with nighttime!)
+    assert "1 hours of operational solar plant data across 1 plant and 1 inverter." in text
 
 
 def test_narrative_solar_hours_use_15min_interval(solar_df):

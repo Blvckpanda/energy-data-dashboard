@@ -62,7 +62,7 @@ def visualise(
     os.makedirs(out_dir, exist_ok=True)
 
     paths = [
-        _plot_power_trend(results["daily"], labels["primary"], out_dir),
+        _plot_power_trend(results["daily"], config.DAILY_ENERGY_LABEL, out_dir),
         _plot_scatter(results["efficiency"], results, cfg, labels, out_dir),
         _plot_monthly_bar(results["monthly"], labels["primary"], out_dir),
         _plot_anomaly_timeline(
@@ -77,10 +77,10 @@ def _plot_power_trend(
     daily_df: pd.DataFrame, axis_label: str, out_dir: Path
 ) -> Path:
     """
-    Generate a line chart of daily total primary power over time.
+    Generate a line chart of daily total energy (kWh) over time.
 
     Parameters:
-        daily_df (pd.DataFrame): daily resampled DataFrame
+        daily_df (pd.DataFrame): daily resampled energy DataFrame (kWh)
         axis_label (str): plain-English y-axis label
         out_dir (Path): directory to save the .png file to
 
@@ -96,7 +96,7 @@ def _plot_power_trend(
         color=sns.color_palette("muted")[0],
     )
 
-    ax.set_title("Daily Power Output Over Time", fontsize=14, pad=12)
+    ax.set_title("Daily Energy Output Over Time", fontsize=14, pad=12)
     ax.set_xlabel("Date", fontsize=11)
     ax.set_ylabel(axis_label, fontsize=11)
     ax.tick_params(axis="x", rotation=30)
@@ -115,20 +115,22 @@ def _plot_scatter(
     labels: dict, out_dir: Path,
 ) -> Path:
     """
-    Generate a scatter plot of secondary vs primary power.
+    Generate a scatter plot of the schema's driver metric vs primary output.
 
-    The reference line is chosen by registry-driven availability:
-        power_curve — plot the measured binned power curve
-                      (analyse's IEC 61400-12-1-style bins) at bin
-                      midpoints — the credible reference for wind
-        "column"    — fall back to the dataset's shipped theoretical
-                      curve (no measured curve exists, e.g. hydro)
-        "identity"  — plot the ideal 1:1 y=x line (no reference
-                      exists, e.g. solar AC vs DC)
+    Source frame and x-axis come from the registry (defaults to
+    efficiency_df and secondary_col; solar_weather plots plant-level AC
+    power against sensor irradiance). The reference line is chosen by
+    registry-driven availability:
+        power_curve   — plot the measured binned power curve at IEC bin
+                        centres
+        "column"      — plot the dataset's shipped theoretical curve
+        "ratio_slope" — plot y = mean_ratio * x across operational points
+        "identity"    — plot the ideal 1:1 y=x line
 
     Parameters:
         efficiency_df (pd.DataFrame): efficiency/conversion result
         results (dict): full analysis results; may carry 'power_curve'
+                        or 'plant_summary'
         cfg (dict): schema config from SCHEMA_REGISTRY
         labels (dict): plain-English axis labels
         out_dir (Path): directory to save the .png file to
@@ -136,38 +138,48 @@ def _plot_scatter(
     Returns:
         Path: path to the saved scatter .png file
     """
-    sorted_df = efficiency_df.sort_values(cfg["secondary_col"])
+    source_key = cfg.get("scatter_source", "efficiency")
+    plot_df = results.get(source_key, efficiency_df)
+    if source_key != "efficiency" and cfg["ratio_name"] in plot_df.columns:
+        plot_df = plot_df[plot_df[cfg["ratio_name"]].notna()]
+
+    x_col = cfg.get("scatter_x_col", cfg["secondary_col"])
+    x_label = cfg.get("scatter_x_label", labels["secondary"])
+    y_label = (
+        f"Plant {labels['primary']}"
+        if source_key == "plant_summary"
+        else labels["primary"]
+    )
+    sorted_df = plot_df.sort_values(x_col)
 
     fig, ax = plt.subplots(figsize=(10, 6))
 
     # Actual values — scatter
     ax.scatter(
-        efficiency_df[cfg["secondary_col"]],
-        efficiency_df[cfg["primary_power_col"]],
-        alpha=0.15,
-        s=3,
+        plot_df[x_col],
+        plot_df[cfg["primary_power_col"]],
+        alpha=0.15 if len(plot_df) > 5000 else 0.45,
+        s=3 if len(plot_df) > 5000 else 14,
         color=sns.color_palette("muted")[0],
         label="Actual Output",
     )
 
-    # Reference line — resolved registry-driven: the measured IEC
-    # binned curve when the analysis produced one, else the
-    # scatter_reference kind
+    # Reference line — resolved registry-driven
     x_ref, y_ref, ref_label = _reference_series(results, cfg, sorted_df)
-    ax.plot(
-        x_ref, y_ref,
-        linewidth=1.5,
-        color=sns.color_palette("muted")[2],
-        label=ref_label,
-    )
+    if len(x_ref) > 0:
+        ax.plot(
+            x_ref, y_ref,
+            linewidth=1.5,
+            color=sns.color_palette("muted")[2],
+            label=ref_label,
+        )
 
     ax.set_title(
-        f"{labels['secondary']} vs {labels['primary']} "
-        f"(with Reference Line)",
+        f"{x_label} vs {y_label} (with Reference Line)",
         fontsize=13, pad=12,
     )
-    ax.set_xlabel(labels["secondary"], fontsize=11)
-    ax.set_ylabel(labels["primary"], fontsize=11)
+    ax.set_xlabel(x_label, fontsize=11)
+    ax.set_ylabel(y_label, fontsize=11)
     ax.legend(fontsize=10)
 
     fig.tight_layout()
@@ -186,17 +198,16 @@ def _reference_series(
     Resolve the scatter's reference line, registry-driven.
 
     Priority: the measured binned power curve when the schema's
-    analysis produced one (plotted at bin midpoints — the IEC 61400-
-    12-1-style measured curve); otherwise the registry's
-    scatter_reference kind:
-        "column"   — the dataset's shipped theoretical curve
-        "identity" — the ideal 1:1 y=x line
+    analysis produced one (plotted at IEC bin centres); otherwise the
+    registry's scatter_reference kind:
+        "column"      — the dataset's shipped theoretical curve
+        "ratio_slope" — linear baseline y = mean_ratio * x
+        "identity"    — the ideal 1:1 y=x line
 
     Parameters:
         results (dict): full analysis results; may carry 'power_curve'
         cfg (dict): schema config from SCHEMA_REGISTRY
-        sorted_df (pd.DataFrame): efficiency frame sorted by the
-                                  secondary column (fallback paths)
+        sorted_df (pd.DataFrame): scatter frame sorted by x column
 
     Returns:
         tuple: (x series, y series, legend label)
@@ -209,13 +220,19 @@ def _reference_series(
         return x, power_curve["mean_primary"], (
             "Measured Power Curve (IEC 61400-12-1-style bins)"
         )
+    x_col = cfg.get("scatter_x_col", cfg["secondary_col"])
     if cfg["scatter_reference"] == "column":
         return (
-            sorted_df[cfg["secondary_col"]],
+            sorted_df[x_col],
             sorted_df[cfg["reference_col"]],
             "Theoretical Power Curve",
         )
-    x_vals = sorted_df[cfg["secondary_col"]]
+    if cfg["scatter_reference"] == "ratio_slope":
+        x_vals = sorted_df[x_col]
+        ratio_vals = sorted_df[cfg["ratio_name"]].dropna()
+        slope = float(ratio_vals.mean()) if len(ratio_vals) else 0.0
+        return x_vals, x_vals * slope, f"Mean {cfg['ratio_label']}"
+    x_vals = sorted_df[x_col]
     return x_vals, x_vals, "Ideal 1:1 Conversion"
 
 

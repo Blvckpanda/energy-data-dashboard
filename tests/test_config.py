@@ -38,7 +38,15 @@ def test_display_names_cover_all_required_columns():
 
 def test_scatter_reference_kind_is_valid():
     for name, cfg in config.SCHEMA_REGISTRY.items():
-        assert cfg["scatter_reference"] in {"column", "identity"}, name
+        assert cfg["scatter_reference"] in {
+            "column", "identity", "ratio_slope",
+        }, name
+
+
+def test_excel_sheet_names_fit_within_31_char_limit():
+    """Excel rejects or repairs sheet titles longer than 31 characters."""
+    assert len(config.POWER_CURVE_SHEET_NAME) <= 31
+    assert len(config.PLANT_SUMMARY_SHEET_NAME) <= 31
 
 
 def test_distribution_spec_is_well_formed():

@@ -92,11 +92,13 @@ def test_quality_note_without_run_id_is_graceful(built):
     assert "No data quality log entries are attached" in html
 
 
-def test_quality_note_accepts_list_of_run_ids(wind_df, wind_harness):
-    """Batch mode: entries from every listed run_id appear in the note."""
+def test_quality_note_accepts_list_of_run_ids(
+    wind_df_with_issues, wind_harness
+):
+    """Batch mode: entries from every listed run_id are summed in the note."""
     build, output_dir, _ = wind_harness
-    clean_df, run_id, results, chart_paths = build(wind_df)
-    _, other_run_id, _, _ = build(wind_df)
+    clean_df, run_id, results, chart_paths = build(wind_df_with_issues)
+    _, other_run_id, _, _ = build(wind_df_with_issues)
 
     path = html_export.export_html(
         clean_df, results, chart_paths, "wind", output_dir,
@@ -104,8 +106,47 @@ def test_quality_note_accepts_list_of_run_ids(wind_df, wind_harness):
     )
     html = path.read_text(encoding="utf-8")
     assert '<h2 id="data-quality">Data Quality</h2>' in html
-    # Both runs' cleaning actions are summarised (2 runs × 20 rows each)
-    assert "20 rows dropped" in html or "2 rows dropped" not in html
+    # Each run drops 1 duplicate row → combined batch note reports 2 rows
+    assert "2 rows dropped" in html
+
+
+def test_html_escapes_untrusted_csv_strings(solar_df, wind_harness):
+    """Data-derived strings like inverter IDs are HTML-escaped, never raw."""
+    df = solar_df.copy()
+    df[config.COL_SOURCE_KEY] = "<script>alert(1)</script>"
+    build, output_dir, _ = wind_harness
+    clean_df, run_id, results, chart_paths = build(df, schema="solar")
+    path = html_export.export_html(
+        clean_df, results, chart_paths, "solar", output_dir, run_id,
+    )
+    html = path.read_text(encoding="utf-8")
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+
+
+def test_html_plant_summary_rolls_up_daily_when_large(
+    solar_df, wind_harness, monkeypatch
+):
+    """Multi-day solar_weather reports show a daily roll-up instead of
+    thousands of raw 15-minute table rows."""
+    import pandas as pd
+
+    cfg = config.SCHEMA_REGISTRY["solar_weather"]
+    times = pd.date_range("2020-05-15 06:00", periods=12, freq="15min")
+    plant_df = pd.DataFrame({
+        cfg["plant_col"]: ["4135001"] * len(times),
+        cfg["datetime_col"]: times,
+        cfg["primary_power_col"]: [500.0] * len(times),
+        cfg["secondary_col"]: [520.0] * len(times),
+        cfg["reference_col"]: [600.0] * len(times),
+        "inverter_count": [22] * len(times),
+        cfg["ratio_name"]: [500.0 / 600.0] * len(times),
+    })
+    monkeypatch.setattr(config, "HTML_PLANT_SUMMARY_MAX_INTERVAL_ROWS", 5)
+
+    snippet = html_export._render_plant_summary(plant_df, cfg)
+    assert "Showing daily roll-up" in snippet
+    assert snippet.count("<tr>") == 2  # 1 header row + 1 plant-day row
 
 
 def test_html_stats_match_excel_stats(built):
