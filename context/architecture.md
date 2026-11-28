@@ -11,7 +11,7 @@
 | HTML export  | base64 (stdlib)      | Self-contained single-file report generation   |
 | CLI          | argparse (stdlib)    | Argument parsing — no extra dependency         |
 | Linting      | ruff (E/F/W/I)       | CI lint gate, same command runs locally        |
-| Testing      | pytest               | 112-test suite, fully synthetic data           |
+| Testing      | pytest               | 135-test suite, fully synthetic data           |
 | Environment  | venv / Docker        | Dependency isolation and reproducibility       |
 
 ## System Boundaries
@@ -31,20 +31,25 @@
   error; partial weather coverage is reported and excluded, never
   filled.
 
-- `clean.py` — Owns deduplication, type coercion, null handling, and
-  date parsing, all driven by registry keys. Returns a clean
-  DataFrame and a quality-log run ID. Appends the quality log to
-  `logs/data_quality.log` (creating `logs/` on first write). Does not
-  compute analysis.
+- `clean.py` — Owns deduplication, type coercion, explicit `--dc-scale`
+  scaling, null handling, strict registered-format date parsing, and
+  solar AC/DC plausibility flagging, all driven by registry keys.
+  Returns a clean DataFrame and a quality-log run ID. Appends the
+  quality log to `log_path` (`logs/data_quality.log` by default,
+  creating parent directories on first write). Does not compute
+  analysis.
 
 - `analyse.py` — Owns summary statistics, power curve efficiency
-  ratios, GroupBy aggregations, and time-series resampling (monthly
-  mean, daily total, daily mean). Returns a named dict of result
-  DataFrames. Distribution analysis dispatches on the registry's
-  distribution spec (`bins` / `group_mean`), never the schema name.
-  Schemas with `plant_col` also get a plant-interval summary. A
-  capacity-normalized ratio is produced only when the registry holds
-  a positive `nameplate_kw`; absent that value, no such result exists.
+  ratios, IEC 61400-12-1:2022 centred 0.5 m/s binned power curves,
+  GroupBy aggregations, and time-series resampling (monthly mean power
+  in kW, daily total energy in kWh via `interval_minutes / 60`, and
+  daily mean power in kW). Returns a named dict of result DataFrames.
+  Distribution analysis dispatches on the registry's distribution spec
+  (`bins` with optional fixed `edges` / `group_mean`), never the schema
+  name. Schemas with `plant_col` also get a plant-interval summary
+  (including ambient and module temperature means). A
+  capacity-normalized ratio is produced only when the registry holds a
+  positive `nameplate_kw`; absent that value, no such result exists.
   Does not touch files or produce output.
 
 - `detect.py` — Owns anomaly detection: static threshold and rolling
@@ -62,8 +67,10 @@
   the shared builders in `narrative.py`. Accepts `run_ids: list`.
 
 - `html_export.py` — Owns self-contained HTML report generation
-  (base64-embedded charts, data-quality note). Accepts
-  `run_ids: list`; per-day unique filenames (Invariant 6).
+  (base64-embedded charts, HTML-escaped data fields, data-quality note,
+  daily Plant Summary roll-up when interval rows exceed
+  `HTML_PLANT_SUMMARY_MAX_INTERVAL_ROWS`). Accepts `run_ids: list` and
+  optional `log_path`; per-day unique filenames (Invariant 6).
 
 - `narrative.py` — Shared narrative text for both exporters. One
   parameterized builder driven by the registry: interval-based
@@ -133,17 +140,22 @@ authoritative key list.
 
 | Constant Name        | Raw Column Name                 | Type     | Critical | Notes |
 | -------------------- | ------------------------------- | -------- | -------- | ----- |
-| `COL_DATETIME`       | `Date/Time`                     | datetime | Yes      | Primary: `%Y-%m-%d %H:%M:%S`. Fallback: `mixed`. 10-min intervals. |
+| `COL_DATETIME`       | `Date/Time`                     | datetime | Yes      | Primary: `%d %m %Y %H:%M` (Kaggle format). Alternate: `%Y-%m-%d %H:%M:%S`. Strict per-file parse (no `mixed` guessing). 10-min intervals. |
 | `COL_ACTIVE_POWER`   | `LV ActivePower (kW)`           | float    | Yes      | Rows with `<= 0` are non-operational. Drop nulls. |
 | `COL_WIND_SPEED`     | `Wind Speed (m/s)`              | float    | No       | Fill nulls with column median. |
-| `COL_THEORETICAL`    | `Theoretical_Power_Curve (KWh)` | float    | No       | Rows where `== 0` are non-operational. Fill nulls with median. |
-| `COL_WIND_DIRECTION` | `Wind Direction (°)`            | float    | No       | Fill nulls with column median. Range: 0–360°. |
+| `COL_THEORETICAL`    | `Theoretical_Power_Curve (KWh)` | float    | No       | Rows where `== 0` are non-operational. Fill nulls with median. Displayed as `Theoretical Power (kW)` (raw header mislabels instantaneous kW). |
+| `COL_WIND_DIRECTION` | `Wind Direction (°)`            | float    | No       | Circular angle (`0–360°`, fixed 16-sector edges). Coerced to float; nulls flagged and kept as NaN (never scalar-median filled). |
 
 ### Solar (`COL_SOLAR_*` / `COL_PLANT_ID` / `COL_SOURCE_KEY` / `COL_AC_POWER` / `COL_DC_POWER`)
 
-Datetime `%d-%m-%Y %H:%M`, 15-minute intervals, `DATE_TIME` and
-`AC_POWER` critical, others median-filled. Conversion ratio is
-`AC_POWER / DC_POWER`; the scatter reference is the ideal 1:1 line
+Datetime `%d-%m-%Y %H:%M` (alternate `%Y-%m-%d %H:%M:%S`), 15-minute
+intervals, `DATE_TIME` and `AC_POWER` critical, `DC_POWER` median-filled,
+cumulative yield counters (`DAILY_YIELD`, `TOTAL_YIELD`) coerced and
+flagged on null without median fill. Conversion ratio is
+`AC_POWER / DC_POWER`; active daylight ratios outside
+`[AC_DC_RATIO_MIN_PLAUSIBLE, AC_DC_RATIO_MAX_PLAUSIBLE]` are warned and
+flagged (operators can pass explicit `--dc-scale 0.1` for Kaggle Plant 1's
+10× DC export scaling). The scatter reference is the ideal 1:1 line
 (`identity`); distribution groups mean AC power per inverter
 (`SOURCE_KEY`).
 
@@ -153,7 +165,9 @@ The generation file uses the solar columns above. The weather file is
 plant-level: `DATE_TIME`, `PLANT_ID`, `SOURCE_KEY` (sensor), and the
 three weather measures. The join is on `(PLANT_ID, DATE_TIME)` only,
 never `SOURCE_KEY`. Generation is summed per plant interval, weather
-is averaged, and inverter counts expose under-populated intervals.
+(irradiance, ambient and module temperature) is averaged, and inverter
+counts expose under-populated intervals. The scatter chart plots plant AC
+power against sensor irradiance with a `ratio_slope` reference line.
 
 The real files mix timestamp layouts: Plant 1 generation is
 day-first, while Plant 2 generation and both weather files are ISO.
@@ -161,8 +175,9 @@ Each file is parsed completely under one known format. Sensor
 `IRRADIATION` is recorded in kW/m² (0 to about 1.22) and is converted
 to W/m² using `irradiance_scale_to_wm2`, so the 50 W/m² threshold
 (named `IRRADIANCE_MIN_FOR_RATIO`) and the kW per W/m² label are
-truthful. `nameplate_kw` is `None`, so the report reports
-Irradiance-Normalized Output and makes no IEC 61724 claim.
+truthful. Sensor tilt/orientation and `nameplate_kw` are undocumented
+(`nameplate_kw` is `None`), so the report reports Irradiance-Normalized
+Output and makes no IEC 61724 claim.
 
 ### Hydro (`COL_HYDRO_*` constants)
 

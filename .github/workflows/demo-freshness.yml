@@ -10,14 +10,30 @@ on:
   push:
     branches: [main]
     paths:
-      - "**/*.py"
-      - "requirements*.txt"
+      - "main.py"
+      - "config.py"
+      - "ingest.py"
+      - "clean.py"
+      - "analyse.py"
+      - "detect.py"
+      - "visualise.py"
+      - "html_export.py"
+      - "narrative.py"
+      - "requirements.txt"
       - ".github/workflows/demo-freshness.yml"
   pull_request:
     branches: [main]
     paths:
-      - "**/*.py"
-      - "requirements*.txt"
+      - "main.py"
+      - "config.py"
+      - "ingest.py"
+      - "clean.py"
+      - "analyse.py"
+      - "detect.py"
+      - "visualise.py"
+      - "html_export.py"
+      - "narrative.py"
+      - "requirements.txt"
       - ".github/workflows/demo-freshness.yml"
 
 jobs:
@@ -38,8 +54,9 @@ jobs:
             exit 1
           fi
 
-          changed=$(git diff --name-only "${sha}..${GITHUB_SHA}" \
-            -- '*.py' 'requirements*.txt')
+          changed=$(git diff --name-only "${sha}..${GITHUB_SHA}" -- \
+            main.py config.py ingest.py clean.py analyse.py detect.py \
+            visualise.py html_export.py narrative.py requirements.txt)
           if [ -n "$changed" ]; then
             echo "::error::Report-producing code changed since the committed demo was generated (${sha}). Regenerate it: python scripts/refresh_demo.py"
             echo "  python scripts/refresh_demo.py"

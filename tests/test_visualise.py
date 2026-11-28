@@ -133,3 +133,24 @@ def test_scatter_reference_falls_back_to_registry_kinds(solar_df, hydro_df):
         else:
             assert label == "Ideal 1:1 Conversion"
             assert list(x_ref) == list(y_ref)  # multi-row day: mean << sum
+
+
+def test_scatter_reference_ratio_slope_for_solar_weather():
+    """solar_weather plots plant AC power against irradiance with a slope
+    reference line rather than AC vs DC 1:1."""
+    cfg = config.SCHEMA_REGISTRY["solar_weather"]
+    plant_df = pd.DataFrame({
+        cfg["plant_col"]: ["P1", "P1"],
+        cfg["datetime_col"]: pd.date_range("2020-05-15 08:00", periods=2, freq="15min"),
+        cfg["primary_power_col"]: [300.0, 600.0],
+        cfg["secondary_col"]: [310.0, 620.0],
+        cfg["reference_col"]: [400.0, 800.0],
+        "inverter_count": [2, 2],
+        cfg["ratio_name"]: [0.75, 0.75],
+    })
+    x_ref, y_ref, label = visualise._reference_series(
+        {"plant_summary": plant_df}, cfg, plant_df
+    )
+    assert label == f"Mean {cfg['ratio_label']}"
+    assert list(x_ref) == [400.0, 800.0]
+    assert list(y_ref) == [300.0, 600.0]

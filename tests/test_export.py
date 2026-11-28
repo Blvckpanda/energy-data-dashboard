@@ -172,6 +172,57 @@ def test_efficiency_headers_follow_analyse_column_selection(schema):
             assert label == cfg["display_names"].get(col, col)
 
 
+def test_export_creates_eight_wind_sheets_without_openpyxl_warnings(
+    built, recwarn
+):
+    """Power-curve sheet name fits Excel's 31-char limit (zero UserWarnings)."""
+    clean_df, run_id, results, chart_paths, output_dir = built
+    path = export.export(
+        clean_df, results, chart_paths, run_id, output_dir, "wind"
+    )
+    wb = openpyxl.load_workbook(path)
+    assert wb.sheetnames == EXPECTED_SHEETS
+    title_warnings = [
+        w for w in recwarn if "more than 31 characters" in str(w.message)
+    ]
+    assert title_warnings == []
+
+
+def test_trend_analysis_sheet_labels_daily_energy_kwh(built):
+    """Trend Analysis labels daily rows in kWh, not raw kW."""
+    clean_df, run_id, results, chart_paths, output_dir = built
+    path = export.export(
+        clean_df, results, chart_paths, run_id, output_dir, "wind"
+    )
+    wb = openpyxl.load_workbook(path)
+    ws = wb["Trend Analysis"]
+    all_values = [
+        ws.cell(row=r, column=c).value
+        for r in range(1, ws.max_row + 1)
+        for c in range(1, 3)
+    ]
+    assert config.DAILY_ENERGY_LABEL in all_values
+
+    charts_ws = wb["Charts"]
+    assert charts_ws["A1"].value == "Daily Energy Trend (kWh)"
+    assert charts_ws["A32"].value == "Wind Speed (m/s) vs Active Power (kW)"
+
+
+def test_export_permission_error_surfaces_plain_message(built, monkeypatch):
+    """A locked Excel file produces a plain-English SystemExit."""
+    clean_df, run_id, results, chart_paths, output_dir = built
+
+    def _locked(*args, **kwargs):
+        raise PermissionError("file locked")
+
+    monkeypatch.setattr(openpyxl.Workbook, "save", _locked)
+    with pytest.raises(SystemExit) as exc_info:
+        export.export(
+            clean_df, results, chart_paths, run_id, output_dir, "wind"
+        )
+    assert "open in Excel" in str(exc_info.value)
+
+
 def test_power_curve_sheet_written_with_plain_headers(built):
     """The curve sheet's headers come from the shared builder in
     narrative.py — the Excel sheet cannot drift from the HTML table."""

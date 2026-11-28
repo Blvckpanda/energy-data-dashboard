@@ -228,10 +228,12 @@ def _compute_power_curve(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
                      "mean_reference", "count", "sufficient"],
         )
 
-    # Left-closed bins [v, v+width) from 0, with one spare edge at the
-    # top so the maximum reading always lands inside the last bin
-    top_edge = math.ceil(operational[secondary].max() / bin_width) + 1
-    edges = [i * bin_width for i in range(top_edge + 1)]
+    # IEC 61400-12-1:2022 centred bins [v - width/2, v + width/2) centred
+    # on integer multiples of bin_width (0.0, 0.5, 1.0, ..., top_centre)
+    half = bin_width / 2.0
+    max_ws = float(operational[secondary].max())
+    top_idx = math.ceil((max_ws + half) / bin_width)
+    edges = [round(i * bin_width - half, 10) for i in range(top_idx + 2)]
 
     binned = pd.cut(operational[secondary], bins=edges, right=False)
     curve = operational.groupby(binned, observed=False).agg(
@@ -282,12 +284,17 @@ def _compute_plant_summary(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     reference = cfg["reference_col"]
     asset_id = cfg["asset_id_col"]
 
-    plant = df.groupby([plant_col, datetime_col], as_index=False).agg({
+    agg_spec: dict[str, str] = {
         primary: "sum",
         secondary: "sum",
         reference: "mean",
         asset_id: "nunique",
-    })
+    }
+    for measure_col in cfg.get("weather_measure_columns", []):
+        if measure_col not in agg_spec and measure_col in df.columns:
+            agg_spec[measure_col] = "mean"
+
+    plant = df.groupby([plant_col, datetime_col], as_index=False).agg(agg_spec)
     plant = plant.rename(columns={asset_id: "inverter_count"})
 
     usable = (
@@ -393,7 +400,10 @@ def _compute_monthly(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
 
 def _compute_daily(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     """
-    Resample primary power to daily total.
+    Resample primary power to daily total energy in kWh.
+
+    Converts interval power readings (kW) to interval energy (kWh) using
+    the schema's interval_minutes / 60 before summing per calendar day.
 
     Parameters:
         df (pd.DataFrame): clean SCADA DataFrame with datetime64
@@ -401,13 +411,17 @@ def _compute_daily(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         cfg (dict): schema config from config.SCHEMA_REGISTRY
 
     Returns:
-        pd.DataFrame: daily total primary power.
+        pd.DataFrame: daily total energy (kWh).
                       DatetimeIndex at day frequency ('D').
     """
+    hours_per_interval = cfg["interval_minutes"] / 60.0
     return (
-        df.set_index(cfg["datetime_col"])[cfg["primary_power_col"]]
-        .resample("D")
-        .sum()
+        (
+            df.set_index(cfg["datetime_col"])[cfg["primary_power_col"]]
+            .resample("D")
+            .sum()
+            * hours_per_interval
+        )
         .to_frame()
     )
 
@@ -469,9 +483,14 @@ def _compute_binned_distribution(
     """
     Frequency count of a numeric column across fixed bins.
 
+    Uses explicit bin edges when declared in spec['edges'] (for example
+    0-360° compass sectors) so bins never drift to observed min/max;
+    otherwise cuts into spec['bins'] equal-width intervals.
+
     Parameters:
         df (pd.DataFrame): clean SCADA DataFrame
-        spec (dict): distribution spec with 'col' and 'bins' keys
+        spec (dict): distribution spec with 'col', 'bins', and optional
+                     'edges' keys
 
     Returns:
         pd.DataFrame: frequency count per bin.
@@ -479,10 +498,12 @@ def _compute_binned_distribution(
                       Column: 'count' (int64).
                       One row per bin.
     """
+    bin_spec = spec.get("edges", spec["bins"])
     bins = pd.cut(
         df[spec["col"]],
-        bins=spec["bins"],
+        bins=bin_spec,
         right=True,
+        include_lowest=True,
     )
     result = bins.value_counts(sort=False).to_frame(name="count")
     result.index.name = f"{spec['col']}_bin"

@@ -176,6 +176,16 @@ def test_schema_choices_come_from_registry(capsys):
         assert schema_name in out
 
 
+def test_run_batch_fails_fast_on_invalid_dc_scale(batch_folder, tmp_path):
+    """Invalid --dc-scale for wind fails before iterating batch CSVs."""
+    with pytest.raises(SystemExit) as exc_info:
+        main.run_batch(
+            batch_folder, tmp_path / "output",
+            schema="wind", fmt="excel", dc_scale=0.1,
+        )
+    assert "--dc-scale" in str(exc_info.value)
+
+
 def test_load_print_shared_between_single_and_batch(
     wind_df, batch_folder, tmp_path, monkeypatch, capsys
 ):

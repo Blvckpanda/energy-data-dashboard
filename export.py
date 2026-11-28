@@ -60,9 +60,10 @@ def export(
     run_ids: list[str],
     output_dir: Path,
     schema: str,
+    log_path: Path | None = None,
 ) -> Path:
     """
-    Assemble and save the seven-sheet Excel report.
+    Assemble and save the multi-sheet Excel report.
 
     Parameters:
         clean_df (pd.DataFrame): cleaned SCADA DataFrame from clean.clean()
@@ -79,6 +80,8 @@ def export(
             quality log is filtered to entries matching any of them.
         output_dir (Path): directory to write the report to
         schema (str): a schema name from config.SCHEMA_REGISTRY
+        log_path (Path | None): optional quality-log CSV path override;
+            defaults to config.LOG_PATH when None.
 
     Returns:
         Path: full path of the written .xlsx file,
@@ -87,7 +90,7 @@ def export(
     Assumptions:
         - output_dir exists
         - All four chart .png files in chart_paths exist on disk
-        - logs/data_quality.log exists and contains entries for run_ids
+        - Quality log exists and contains entries for run_ids
     """
     cfg = config.SCHEMA_REGISTRY[schema]
     wb = Workbook()
@@ -120,9 +123,11 @@ def export(
             wb.create_sheet(config.POWER_CURVE_SHEET_NAME),
             results["power_curve"], cfg,
         )
-    _write_charts(wb.create_sheet("Charts"), chart_paths)
+    _write_charts(wb.create_sheet("Charts"), chart_paths, cfg)
     _write_anomalies(wb.create_sheet("Anomaly Report"), results["anomalies"], cfg)
-    _write_quality_log(wb.create_sheet("Data Quality Log"), run_ids)
+    _write_quality_log(
+        wb.create_sheet("Data Quality Log"), run_ids, log_path=log_path
+    )
 
     # Build timestamped filename — Invariant 6
     base_filename = f"report_{date.today().isoformat()}"
@@ -135,7 +140,13 @@ def export(
         out_path = output_dir / filename
         counter += 1
 
-    wb.save(out_path)
+    try:
+        wb.save(out_path)
+    except PermissionError:
+        raise SystemExit(
+            f"Error: Cannot write {out_path} — the file may be open in "
+            "Excel or locked. Close it and retry."
+        )
 
     return out_path
 
@@ -183,8 +194,9 @@ def _write_summary(
     ws.cell(row=5, column=1, value="Metric")
     ws.cell(row=5, column=2, value="Value")
     for offset, (label, value) in enumerate(stats_table, start=1):
+        cell_value = None if pd.isna(value) else value
         ws.cell(row=5 + offset, column=1, value=label)
-        ws.cell(row=5 + offset, column=2, value=value)
+        ws.cell(row=5 + offset, column=2, value=cell_value)
 
     # Style the header row (row 5)
     _style_header_row(ws, row_num=5, col_count=2)
@@ -237,30 +249,38 @@ def _write_trend_analysis(ws, results: dict, cfg: dict) -> None:
     )
 
     header_row = 2
-    monthly_headers = ["Date", "Power"]
+    monthly_headers = ["Date", cfg["primary_label"]]
     ws.append(monthly_headers)
     _style_header_row(ws, row_num=header_row, col_count=len(monthly_headers))
 
     for idx, (date_val, power) in enumerate(monthly_df.iterrows()):
-        ws.append([str(date_val.date()), round(power.iloc[0], 2)])
+        val = power.iloc[0]
+        ws.append([
+            str(date_val.date()),
+            None if pd.isna(val) else round(float(val), 2),
+        ])
 
     # ── Daily section ──────────────────────────────────────────────
     daily_start_row = len(monthly_df) + 3 + 1  # monthly rows + blank + header
 
-    ws.cell(row=daily_start_row, column=1, value="Daily Total Power").font = (
+    ws.cell(row=daily_start_row, column=1, value="Daily Energy Output").font = (
         Font(bold=True, size=11)
     )
 
     daily_header_row = daily_start_row + 1
-    daily_headers = ["Date", "Power"]
+    daily_headers = ["Date", config.DAILY_ENERGY_LABEL]
     for col_idx, header in enumerate(daily_headers, start=1):
         ws.cell(row=daily_header_row, column=col_idx, value=header)
     _style_header_row(ws, row_num=daily_header_row, col_count=len(daily_headers))
 
     for row_offset, (date_val, power) in enumerate(daily_df.iterrows(), start=1):
         row_num = daily_header_row + row_offset
+        val = power.iloc[0]
         ws.cell(row=row_num, column=1, value=str(date_val.date()))
-        ws.cell(row=row_num, column=2, value=round(power.iloc[0], 2))
+        ws.cell(
+            row=row_num, column=2,
+            value=None if pd.isna(val) else round(float(val), 2),
+        )
 
 
 def _write_efficiency_analysis(
@@ -332,18 +352,20 @@ def _write_power_curve(
     )
 
 
-def _write_charts(ws, chart_paths: list[Path]) -> None:
+def _write_charts(ws, chart_paths: list[Path], cfg: dict) -> None:
     """
     Embed chart .png files as images into the Charts sheet.
 
     Parameters:
         ws: openpyxl Worksheet
         chart_paths (list[Path]): list of .png file paths
+        cfg (dict): schema config from config.SCHEMA_REGISTRY
     """
     anchors = ["A1", "A32", "A62", "A92"]
+    scatter_x_label = cfg.get("scatter_x_label", cfg["secondary_label"])
     titles = [
-        "Daily Power Trend",
-        "Power vs Secondary Metric",
+        "Daily Energy Trend (kWh)",
+        f"{scatter_x_label} vs {cfg['primary_label']}",
         "Monthly Mean Power",
         "Anomaly Timeline",
     ]
@@ -382,7 +404,9 @@ def _write_anomalies(ws, anomalies_df: pd.DataFrame, cfg: dict) -> None:
     _write_dataframe(ws, anomalies_df, plain_headers=headers)
 
 
-def _write_quality_log(ws, run_ids: list[str]) -> None:
+def _write_quality_log(
+    ws, run_ids: list[str], log_path: Path | None = None
+) -> None:
     """
     Write quality log entries for the current run to the sheet.
 
@@ -391,12 +415,18 @@ def _write_quality_log(ws, run_ids: list[str]) -> None:
         run_ids (list[str]): run UUIDs, normalised to a list at the
             pipeline boundary — entries matching any listed ID are
             included
+        log_path (Path | None): optional quality-log CSV path override;
+            defaults to config.LOG_PATH when None
     """
-    log_path: Path = config.LOG_PATH
+    target_log: Path = config.LOG_PATH if log_path is None else Path(log_path)
+    normalized_ids = [run_ids] if isinstance(run_ids, str) else list(run_ids)
 
-    with open(log_path, newline="", encoding="utf-8") as f:
+    with open(target_log, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
-        rows = [r for r in reader if r[config.LOG_FIELD_RUN_ID] in run_ids]
+        rows = [
+            r for r in reader
+            if r[config.LOG_FIELD_RUN_ID] in normalized_ids
+        ]
 
     # Write header
     headers = config.LOG_FIELDS

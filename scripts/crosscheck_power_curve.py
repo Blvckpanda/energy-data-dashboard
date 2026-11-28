@@ -87,14 +87,14 @@ def openoa_iec_binned(
     operational: pd.DataFrame, cfg: dict, bin_width: float
 ) -> pd.Series:
     """
-    Vendored equivalent of OpenOA's IEC binned power-curve algorithm.
+    Vendored equivalent of OpenOA's IEC binned power-curve algorithm
+    using IEC 61400-12-1:2022 centred bins.
 
-    Reproduces the behaviour of `openoa.utils.power_curve.IEC` with
-    `interpolate=False` on the operational frame: left-closed
-    fixed-width bins over [0, 25) m/s, produced via numpy floor
-    arithmetic rather than pandas.cut, one mean output per bin, empty
-    bins dropped. Algorithm and licence attribution: National
-    Renewable Energy Laboratory's OpenOA repository (BSD-3).
+    Reproduces `openoa.utils.power_curve.functions.IEC` with
+    `windspeed_start=-bin_width / 2`, `interpolate=False`: left-closed
+    fixed-width bins `[v - width/2, v + width/2)` centred on integer
+    multiples of `bin_width` over WIND_RANGE, computed with numpy floor
+    arithmetic. Algorithm attribution: NREL OpenOA (BSD-3).
 
     Parameters:
         operational (pd.DataFrame): operational rows
@@ -106,15 +106,18 @@ def openoa_iec_binned(
     """
     ws = operational[cfg["secondary_col"]].to_numpy()
     power = operational[cfg["primary_power_col"]].to_numpy()
-    start, end = WIND_RANGE
+    half = bin_width / 2.0
+    start = WIND_RANGE[0] - half
+    end = WIND_RANGE[1] + half
 
     in_range = (ws >= start) & (ws < end)
     ws, power = ws[in_range], power[in_range]
 
-    edges = np.arange(start, end, bin_width)
+    edges = np.round(np.arange(start, end, bin_width), 10)
     index = np.floor((ws - start) / bin_width).astype(int)
-    means = pd.Series(power).groupby(index[index < len(edges)]).mean()
-    means.index = edges[means.index] + bin_width / 2
+    valid = index < len(edges)
+    means = pd.Series(power[valid]).groupby(index[valid]).mean()
+    means.index = np.round(edges[means.index] + half, 10)
     means.index.name = "bin_centre"
     return means
 
@@ -125,9 +128,8 @@ def pandas_reference_binned(
     """
     Short independent reference implementation with pandas.cut.
 
-    Left-closed bins `[v, v + width)` over the common wind range, one
-    mean output per bin. Deliberately written differently from
-    analyse._compute_power_curve.
+    Left-closed IEC-centred bins `[v - width/2, v + width/2)` centred on
+    multiples of bin_width over WIND_RANGE, one mean output per bin.
 
     Parameters:
         operational (pd.DataFrame): operational rows
@@ -137,16 +139,17 @@ def pandas_reference_binned(
     Returns:
         pd.Series: bin mean power indexed by bin centre (m/s)
     """
-    start, end = WIND_RANGE
+    half = bin_width / 2.0
+    start = WIND_RANGE[0] - half
+    end = WIND_RANGE[1] + half
     ws = operational[cfg["secondary_col"]]
     mask = (ws >= start) & (ws < end)
-    binned = pd.cut(
-        ws[mask], bins=np.arange(start, end + bin_width, bin_width), right=False
-    )
+    edges = np.round(np.arange(start, end + bin_width, bin_width), 10)
+    binned = pd.cut(ws[mask], bins=edges, right=False)
     means = operational.loc[mask, cfg["primary_power_col"]].groupby(
         binned, observed=True
     ).mean()
-    centres = [i.left + bin_width / 2 for i in means.index]
+    centres = [round(i.left + half, 10) for i in means.index]
     means.index = pd.Index(centres, name="bin_centre")
     return means
 
@@ -178,7 +181,7 @@ def build_crosscheck_table(operational: pd.DataFrame, cfg: dict) -> pd.DataFrame
         pipeline_curve["count"] >= MIN_SAMPLES
     ]
     centres = pipeline_curve.index.map(
-        lambda interval: interval.left + bin_width / 2
+        lambda interval: round(interval.left + bin_width / 2, 10)
     )
 
     rows = []
