@@ -83,7 +83,7 @@ pip install -r requirements.txt
 Optional Streamlit web UI dependencies (kept separate so CLI and Docker installs stay lean):
 
 ```bash
-pip install -r requirements-ui.txt
+pip install -r requirements-ui.txt   # or: pip install -r ui/requirements.txt
 ```
 
 **4. Add your dataset**
@@ -246,13 +246,13 @@ pip install -r requirements-ui.txt
 streamlit run ui/app.py
 ```
 
-The web UI is strictly a presentation layer over `pipeline.py`, `config.py`, and `narrative.py`. Sidebar controls (schema list, conditional weather CSV upload, conditional DC power scale input, and local demo option when `data/turbine.csv` exists) derive dynamically from `config.SCHEMA_REGISTRY`. Each run executes inside an isolated `tempfile.TemporaryDirectory`, surfaces errors as plain-English messages without tracebacks, renders KPI cards matching the CLI/HTML report, displays dynamic tabs (`Overview`, `Anomalies`, `Data Quality`, conditional `Power Curve` / `Plant Summary`, `Charts`), and provides `.xlsx` / `.html` download buttons without modifying `output/` or `logs/data_quality.log`.
+The web UI is strictly a presentation layer over `pipeline.py`, `config.py`, and `narrative.py`. Sidebar controls (schema list, conditional weather CSV upload, conditional DC power scale input, and local demo option enabled only when `data/turbine.csv` exists and the `wind` schema is selected) derive dynamically from `config.SCHEMA_REGISTRY`. Each run executes inside an isolated `tempfile.TemporaryDirectory`, surfaces errors as plain-English messages without tracebacks, renders KPI cards matching the CLI/HTML report, displays dynamic tabs (`Overview`, `Anomalies`, `Data Quality`, conditional `Power Curve` / `Plant Summary`, `Charts`), and provides `.xlsx` / `.html` download buttons without modifying `output/` or `logs/data_quality.log`.
 
 ### Deploy to Streamlit Community Cloud (Manual)
 
 1. Open [Streamlit Community Cloud](https://share.streamlit.io/) and create a new app pointing to `Blvckpanda/energy-data-dashboard` on branch `main`.
 2. Set **Main file path** to `ui/app.py` and **Python version** to `3.12`.
-3. Dependencies are resolved from `requirements-ui.txt` (which includes `-r requirements.txt` and `streamlit>=1.66,<2.0`), while `requirements.txt` remains Streamlit-free for CLI and Docker users.
+3. Dependencies are auto-discovered by Community Cloud from `ui/requirements.txt` (next to `ui/app.py`), which pins the exact same packages as `requirements.txt` + `requirements-ui.txt` (`pandas`, `matplotlib`, `seaborn`, `openpyxl`, and `streamlit>=1.66,<2.0`). Community Cloud ignores custom filenames such as `requirements-ui.txt`, so `ui/requirements.txt` is kept in sync for Cloud deploys while `requirements-ui.txt` remains at the repo root for local/CI installs and `requirements.txt` + `Dockerfile` remain Streamlit-free. Repo-root `.streamlit/config.toml` disables usage telemetry (`gatherUsageStats = false`).
 4. **Operational notes**:
    - **12-hour inactivity sleep**: Community Cloud puts idle public apps to sleep after 12 hours without visitors and wakes them on the next click.
    - **Memory headroom**: Local Windows `K32GetProcessMemoryInfo` measurement on the full 50,530-row wind dataset (`data/turbine.csv`, `fmt="both"`) peaked at **346.1 MB RSS** via `AppTest` (**319.8 MB RSS** pipeline-only), well within Community Cloud's 690 MB–2.7 GB RAM limits.
@@ -370,7 +370,7 @@ pip install -r requirements-ui.txt
 pytest tests/test_ui_app.py
 ```
 
-189 tests (176 core tests + 13 Streamlit `AppTest` UI tests) cover schema validation (including registry integrity and Excel
+198 tests (181 core tests + 17 Streamlit `AppTest` UI tests) cover schema validation (including registry integrity and Excel
 sheet-title limits), strict date parsing, cleaning rules, solar AC/DC
 plausibility and explicit scaling, daily energy kWh conversion, IEC-centred
 power-curve binning, operations-grade anomaly detection (power-curve
@@ -421,7 +421,10 @@ energy-data-dashboard/
 │
 ├── ui/
 │   ├── __init__.py       # Streamlit presentation package
-│   └── app.py            # Thin Streamlit web UI over pipeline.py & narrative.py
+│   ├── app.py            # Thin Streamlit web UI over pipeline.py & narrative.py
+│   └── requirements.txt  # Pinned Cloud dependencies (synced with requirements-ui.txt)
+├── .streamlit/
+│   └── config.toml       # Streamlit browser settings (gatherUsageStats = false)
 ├── scripts/
 │   ├── crosscheck_power_curve.py  # IEC power-curve parity check
 │   └── refresh_demo.py            # Regenerates + stamps docs/index.html

@@ -12,7 +12,7 @@
 | Web UI       | Streamlit >= 1.66    | Optional presentation-only UI (`ui/app.py`)    |
 | CLI          | argparse (stdlib)    | Argument parsing — no extra dependency         |
 | Linting      | ruff (E/F/W/I)       | CI lint gate, same command runs locally        |
-| Testing      | pytest               | 189-test suite (176 core + 13 UI), synthetic   |
+| Testing      | pytest               | 198-test suite (181 core + 17 UI), synthetic   |
 | Environment  | venv / Docker        | Dependency isolation and reproducibility       |
 
 ## System Boundaries

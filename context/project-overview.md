@@ -8,7 +8,7 @@ renewable-energy SCADA data — **wind turbine**, **solar plant**, or
 structured analysis (summary statistics, per-row efficiency ratios,
 time-series resampling, distribution analysis) plus statistical and
 rolling-window anomaly detection, and exports two deliverables: a
-seven-sheet Excel report and a self-contained single-file HTML report,
+seven-base-sheet Excel report and a self-contained single-file HTML report,
 both with embedded charts and a plain-English narrative summary.
 
 Every schema's columns, labels, thresholds, analysis interval, and
@@ -37,8 +37,8 @@ full run lineage.
 5. Keep every schema-specific behaviour registry-driven — proven by
    the third schema (hydro) requiring zero pipeline-module changes.
 6. Serve as a portfolio artefact and practical operations tool with a
-   green CI gate (ruff lint + 176-test core suite across Python
-   3.11/3.12 + 13-test Streamlit `AppTest` UI job on Python 3.12) and a
+   green CI gate (ruff lint + 181-test core suite across Python
+   3.11/3.12 + 17-test Streamlit `AppTest` UI job on Python 3.12) and a
    reproducible Docker run (`python:3.12-slim`).
 
 ## Core User Flow
@@ -174,7 +174,7 @@ and a distribution spec (`bins` or `group_mean`).
 - Excel + self-contained HTML export
 - Programmatic orchestration facade (`pipeline.py`) and thin CLI wrapper (`main.py`)
 - Thin presentation-only Streamlit web UI (`ui/app.py` + `requirements-ui.txt`)
-- pytest suite (189 tests: 176 core + 13 UI `AppTest`, fully synthetic data) with ruff gate in CI
+- pytest suite (198 tests: 181 core + 17 UI `AppTest`, fully synthetic data) with ruff gate in CI
 - Docker packaging (`python:3.12-slim`); `context/` reference documents
 
 ### Out of Scope
@@ -188,7 +188,7 @@ and a distribution spec (`bins` or `group_mean`).
   post-Streamlit UI so this repo stays lean and focused on ETL + reporting)
 
 ### Pending Human Step
-- Manual Streamlit Community Cloud deployment (`ui/app.py`, Python 3.12, `requirements-ui.txt`) and adding the live app link to `README.md`
+- Manual Streamlit Community Cloud deployment (`ui/app.py`, Python 3.12, auto-discovered `ui/requirements.txt`) and adding the live app link to `README.md`
 
 ### Planned Outside the Scope (Separate Companion Repo)
 - Wind/solar power forecasting benchmark consuming this pipeline's

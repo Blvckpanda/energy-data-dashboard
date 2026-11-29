@@ -44,52 +44,31 @@ _ANOMALY_PREVIEW_LIMIT = 200
 
 
 @st.cache_data(**_CACHE_DATA_KWARGS)
-def load_uploaded_csv(file_bytes: bytes, sha256_hex: str) -> pd.DataFrame:
+def load_uploaded_csv(_file_bytes: bytes, sha256_hex: str) -> pd.DataFrame:
     """
     Parse uploaded CSV bytes into a DataFrame cached by SHA-256 content hash.
 
     Parameters:
-        file_bytes (bytes): raw uploaded file content
+        _file_bytes (bytes): raw uploaded file content (leading underscore
+            skips Streamlit content re-hashing since sha256_hex keys cache)
         sha256_hex (str): SHA-256 hex digest used as the cache key
 
     Returns:
         pd.DataFrame: parsed raw SCADA or weather DataFrame
 
+    Raises:
+        SystemExit: if the uploaded bytes are empty, malformed, or unreadable
+
     Assumptions:
-        - file_bytes contains UTF-8/standard CSV text readable by pandas
+        - _file_bytes contains UTF-8/standard CSV text readable by pandas
     """
     del sha256_hex
-    return pd.read_csv(io.BytesIO(file_bytes))
-
-
-def _format_kpi_value(
-    label: str,
-    value: float | int,
-    cfg: dict[str, Any],
-) -> str:
-    """
-    Format a headline KPI metric with html_export parity.
-
-    Parameters:
-        label (str): plain-English KPI label from narrative.build_headline_stats
-        value (float | int): raw numeric statistic value
-        cfg (dict[str, Any]): active schema configuration dictionary
-
-    Returns:
-        str: formatted KPI display string
-    """
-    ratio_label = f"Mean {cfg['ratio_label']}"
-    if pd.isna(value):
-        return "—"
-    if label == ratio_label:
-        if cfg.get("ratio_is_percent", True):
-            return f"{value:.1f}%"
-        return f"{value:,.3f}"
-    if isinstance(value, int):
-        return f"{value:,}"
-    if abs(float(value)) >= 1000:
-        return f"{value:,.2f}"
-    return f"{value:g}"
+    try:
+        return pd.read_csv(io.BytesIO(_file_bytes))
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError) as exc:
+        raise SystemExit(
+            f"Error: Could not read uploaded CSV file.\nReason: {exc}"
+        ) from exc
 
 
 def _read_quality_rows(
@@ -131,97 +110,12 @@ def _aggregate_quality_table(
         pd.DataFrame: plain-English summary with Cleaning Check and
             Rows Affected columns
     """
-    counts: dict[tuple[str, str], int] = {}
-    for row in quality_rows:
-        key = (
-            row[config.LOG_FIELD_ISSUE_TYPE],
-            row[config.LOG_FIELD_ACTION_TAKEN],
-        )
-        counts[key] = counts.get(key, 0) + int(row[config.LOG_FIELD_ROW_COUNT])
-
-    action_labels = {
-        "dropped": "rows dropped",
-        "filled_median": "values filled with column median",
-        "coerced": "values coerced",
-        "flagged": "rows flagged for review",
-        "scaled": "values explicitly scaled",
-    }
-    issue_labels = {
-        "duplicate": "duplicate rows",
-        "null": "missing values",
-        "type_coercion": "non-numeric entries",
-        "date_parse_failure": "date parsing failures",
-        "alternate_date_format": "alternate registered date format used",
-        "scale_plausibility": "implausible AC/DC power ratio",
-        "unit_scaling": "explicit DC power scaling applied",
-    }
+    summary_rows = narrative.summarize_quality_rows(quality_rows)
     records = [
-        {
-            "Cleaning Check": issue_labels.get(issue, issue),
-            "Rows Affected": f"{count:,} {action_labels.get(action, action)}",
-        }
-        for (issue, action), count in sorted(counts.items())
+        {"Cleaning Check": check, "Rows Affected": affected}
+        for check, affected in summary_rows
     ]
     return pd.DataFrame(records)
-
-
-def _build_fault_breakdown(
-    anomalies_df: pd.DataFrame,
-) -> tuple[int, float, pd.DataFrame]:
-    """
-    Build fault-category summary statistics matching html_export.
-
-    Parameters:
-        anomalies_df (pd.DataFrame): anomalies result DataFrame
-
-    Returns:
-        tuple[int, float, pd.DataFrame]: total flagged count, total estimated
-            lost energy (kWh), and sorted fault-breakdown summary DataFrame
-    """
-    if anomalies_df.empty:
-        return 0, 0.0, pd.DataFrame()
-
-    total = int(len(anomalies_df))
-    total_lost_kwh = (
-        float(anomalies_df["lost_energy_kwh"].sum())
-        if "lost_energy_kwh" in anomalies_df.columns
-        else 0.0
-    )
-
-    groups: list[tuple[int, str, float, float, float]] = []
-    for atype, group in anomalies_df.groupby("anomaly_type", dropna=False):
-        key = "" if pd.isna(atype) else str(atype)
-        label = config.ANOMALY_TYPE_LABELS.get(
-            key, key.replace("_", " ").title() or "Unknown"
-        )
-        count = int(len(group))
-        share_pct = round(count / total * 100.0, 1)
-        mean_dev = (
-            float(group["deviation"].mean())
-            if "deviation" in group.columns and not group["deviation"].isna().all()
-            else 0.0
-        )
-        lost_kwh = (
-            float(group["lost_energy_kwh"].sum())
-            if "lost_energy_kwh" in group.columns
-            else 0.0
-        )
-        groups.append((count, label, share_pct, mean_dev, lost_kwh))
-    groups.sort(key=lambda item: (-item[0], item[1]))
-
-    breakdown_df = pd.DataFrame(
-        [
-            {
-                "Fault Type": label,
-                "Intervals Flagged": count,
-                "Share (%)": share_pct,
-                "Mean Deviation (kW)": round(mean_dev, 1),
-                "Estimated Lost Energy (kWh)": round(lost_kwh, 1),
-            }
-            for count, label, share_pct, mean_dev, lost_kwh in groups
-        ]
-    )
-    return total, total_lost_kwh, breakdown_df
 
 
 def _format_anomaly_preview(
@@ -242,32 +136,11 @@ def _format_anomaly_preview(
     """
     preview = anomalies_df.head(limit).copy()
     if "anomaly_type" in preview.columns and not preview.empty:
-        preview["anomaly_type"] = preview["anomaly_type"].map(
-            lambda val: (
-                config.ANOMALY_TYPE_LABELS.get(
-                    str(val), str(val).replace("_", " ").title()
-                )
-                if pd.notna(val)
-                else "Unknown"
-            )
+        preview["anomaly_type"] = narrative.format_anomaly_types(
+            preview["anomaly_type"], na_value="Unknown"
         )
 
-    headers = {
-        cfg["datetime_col"]: "Timestamp",
-        "source_file": "Source File",
-        cfg["primary_power_col"]: cfg["primary_label"],
-        "expected_power": "Expected Power (kW)",
-        "anomaly_type": "Fault Category",
-        "deviation": "Power Deviation (kW)",
-        "lost_energy_kwh": "Estimated Lost Energy (kWh)",
-    }
-    anomaly_cfg = cfg.get("anomaly", {})
-    for opt_key in ("plant_col", "asset_id_col"):
-        col_name = cfg.get(opt_key) or anomaly_cfg.get(opt_key)
-        if col_name:
-            headers[col_name] = cfg["display_names"].get(col_name, col_name)
-
-    return preview.rename(columns=headers)
+    return preview.rename(columns=narrative.anomaly_table_headers(cfg))
 
 
 def _format_overview_frames(
@@ -384,32 +257,7 @@ def _format_plant_summary_table(
         cols = [col for col in headers if col in plant_df.columns]
         return plant_df[cols].rename(columns=headers), False
 
-    plant_col = cfg["plant_col"]
-    datetime_col = cfg["datetime_col"]
-    primary = cfg["primary_power_col"]
-    reference = cfg["reference_col"]
-    ratio = cfg["ratio_name"]
-    hours_per_interval = cfg["interval_minutes"] / 60.0
-
-    work = plant_df.copy()
-    work["_date"] = work[datetime_col].dt.date
-    daily = work.groupby([plant_col, "_date"], as_index=False).agg(
-        daily_energy=(primary, lambda s: float(s.sum()) * hours_per_interval),
-        mean_ref=(reference, "mean"),
-        peak_inverters=("inverter_count", "max"),
-        mean_ratio=(ratio, "mean"),
-    )
-    renamed = daily.rename(
-        columns={
-            plant_col: cfg["display_names"].get(plant_col, "Plant ID"),
-            "_date": "Date",
-            "daily_energy": config.DAILY_ENERGY_LABEL,
-            "mean_ref": f"Mean {cfg['display_names'].get(reference, reference)}",
-            "peak_inverters": "Peak Inverters Reporting",
-            "mean_ratio": f"Mean {cfg['ratio_label']}",
-        }
-    )
-    return renamed, True
+    return narrative.rollup_plant_summary(plant_df, cfg), True
 
 
 def _materialize_run_payload(
@@ -564,23 +412,33 @@ def _render_sidebar() -> dict[str, Any]:
     )
     cfg = config.SCHEMA_REGISTRY[schema]
 
-    demo_path = config.DATA_DIR / "turbine.csv"
-    demo_available = demo_path.is_file()
+    demo_path = config.DATA_DIR / config.DEMO_DATA_FILENAME
+    is_demo_schema = schema == config.DEMO_SCHEMA
+    demo_available = demo_path.is_file() and is_demo_schema
+    if demo_available:
+        demo_help = f"Run on {demo_path.name} from the local data/ directory."
+    elif not is_demo_schema:
+        demo_schema_label = config.SCHEMA_REGISTRY[config.DEMO_SCHEMA]["asset_label"]
+        demo_help = (
+            f"Unavailable: local demo data ({config.DEMO_DATA_FILENAME}) is only "
+            f"for the {demo_schema_label} ({config.DEMO_SCHEMA}) schema."
+        )
+    else:
+        demo_help = (
+            f"Unavailable: place {config.DEMO_DATA_FILENAME} inside data/ to enable."
+        )
     use_demo = st.sidebar.checkbox(
         "Use local demo data",
         value=False,
         disabled=not demo_available,
-        help=(
-            f"Run on {demo_path.name} from the local data/ directory."
-            if demo_available
-            else "Unavailable: place turbine.csv inside data/ to enable."
-        ),
+        help=demo_help,
     )
+    effective_use_demo = bool(demo_available and use_demo)
 
     primary_upload = st.sidebar.file_uploader(
         "Primary SCADA CSV",
         type=["csv"],
-        disabled=use_demo,
+        disabled=effective_use_demo,
         key="primary_csv_uploader",
     )
 
@@ -589,7 +447,7 @@ def _render_sidebar() -> dict[str, Any]:
         weather_upload = st.sidebar.file_uploader(
             "Plant Weather Sensor CSV",
             type=["csv"],
-            disabled=use_demo,
+            disabled=effective_use_demo,
             key="weather_csv_uploader",
         )
 
@@ -624,7 +482,7 @@ def _render_sidebar() -> dict[str, Any]:
     return {
         "schema": schema,
         "demo_path": demo_path,
-        "use_demo": bool(demo_available and use_demo),
+        "use_demo": effective_use_demo,
         "primary_upload": primary_upload,
         "weather_upload": weather_upload,
         "dc_scale": dc_scale,
@@ -657,7 +515,10 @@ def _render_kpi_grid(
         row_items = headline_rows[start : start + cols_per_row]
         columns = st.columns(len(row_items))
         for col, (label, value) in zip(columns, row_items):
-            col.metric(label=label, value=_format_kpi_value(label, value, cfg))
+            col.metric(
+                label=label,
+                value=narrative.format_kpi_value(label, value, cfg),
+            )
 
 
 def _render_downloads(report_files: dict[str, tuple[str, bytes]]) -> None:
@@ -747,8 +608,14 @@ def _render_results(payload: dict[str, Any]) -> None:
         start_ts = clean_df[dt_col].min()
         end_ts = clean_df[dt_col].max()
         c1, c2, c3 = st.columns(3)
-        c1.metric("Date Range Start", start_ts.strftime("%Y-%m-%d %H:%M"))
-        c2.metric("Date Range End", end_ts.strftime("%Y-%m-%d %H:%M"))
+        c1.metric(
+            "Date Range Start",
+            start_ts.strftime("%Y-%m-%d %H:%M") if pd.notna(start_ts) else "—",
+        )
+        c2.metric(
+            "Date Range End",
+            end_ts.strftime("%Y-%m-%d %H:%M") if pd.notna(end_ts) else "—",
+        )
         c3.metric("Clean Rows", f"{len(clean_df):,}")
 
         monthly_df, daily_df, dist_df = _format_overview_frames(results, cfg)
@@ -762,16 +629,13 @@ def _render_results(payload: dict[str, Any]) -> None:
 
     with tabs[tab_idx]:
         anomalies_df = results.get("anomalies", pd.DataFrame())
-        total_anomalies, total_lost_kwh, breakdown_df = _build_fault_breakdown(
-            anomalies_df
+        total_anomalies, total_lost_kwh, breakdown_df = (
+            narrative.build_fault_breakdown(anomalies_df)
         )
         if total_anomalies == 0:
             st.info("No anomalies were flagged during this period.")
         else:
-            if total_lost_kwh >= config.ANOMALY_MWH_THRESHOLD_KWH:
-                lost_label = f"{total_lost_kwh / 1000.0:,.1f} MWh"
-            else:
-                lost_label = f"{total_lost_kwh:,.1f} kWh"
+            lost_label = narrative.format_lost_energy(total_lost_kwh)
             st.write(
                 f"**{total_anomalies:,}** anomalies flagged across the "
                 f"reporting period (**{lost_label}** estimated lost energy)."
@@ -878,7 +742,10 @@ def main() -> None:
             st.session_state["last_run"] = payload
         except (SystemExit, Exception) as exc:
             st.session_state.pop("last_run", None)
-            st.session_state["last_error"] = str(exc)
+            st.session_state["last_error"] = (
+                str(exc).strip()
+                or "An unexpected error occurred while running the analysis."
+            )
 
     if "last_error" in st.session_state:
         st.error(st.session_state["last_error"])
@@ -891,4 +758,5 @@ def main() -> None:
         )
 
 
-main()
+if __name__ == "__main__":
+    main()

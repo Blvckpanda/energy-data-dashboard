@@ -2,6 +2,7 @@
 
 import pytest
 
+import config
 import ingest
 
 
@@ -17,10 +18,10 @@ def test_validate_schema_solar_passes(solar_df):
 
 def test_validate_schema_missing_column_raises(wind_df):
     """Removing a required column triggers SystemExit with a clear message."""
-    broken = wind_df.drop(columns=["Wind Speed (m/s)"])
+    broken = wind_df.drop(columns=[config.COL_WIND_SPEED])
     with pytest.raises(SystemExit) as exc_info:
         ingest.validate_schema(broken, schema="wind")
-    assert "Wind Speed (m/s)" in str(exc_info.value)
+    assert config.COL_WIND_SPEED in str(exc_info.value)
 
 
 def test_validate_schema_wrong_schema_flags_all_missing(solar_df):

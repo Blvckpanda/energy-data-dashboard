@@ -1,6 +1,10 @@
 """Sanity checks on the schema registry structure itself."""
 
+from pathlib import Path
+
 import config
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 REQUIRED_KEYS = {
     "required_columns", "datetime_col", "date_format",
@@ -105,3 +109,31 @@ def test_solar_plant_and_asset_keys_scoped_to_anomaly_only():
     assert "asset_id_col" not in solar_cfg
     assert solar_cfg["anomaly"]["plant_col"] == config.COL_PLANT_ID
     assert solar_cfg["anomaly"]["asset_id_col"] == config.COL_SOURCE_KEY
+
+
+def test_demo_constants_match_registry():
+    """Demo dataset filename and schema are defined and registered."""
+    assert config.DEMO_SCHEMA in config.SCHEMA_REGISTRY
+    assert config.DEMO_DATA_FILENAME.endswith(".csv")
+
+
+def test_ui_requirements_stays_in_sync_with_root_and_ui_files():
+    """ui/requirements.txt stays synced with requirements.txt + requirements-ui.txt."""
+    def _clean_lines(path: Path) -> list[str]:
+        return [
+            line.strip()
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+
+    core_lines = _clean_lines(PROJECT_ROOT / "requirements.txt")
+    ui_root_lines = _clean_lines(PROJECT_ROOT / "requirements-ui.txt")
+    ui_cloud_lines = _clean_lines(PROJECT_ROOT / "ui" / "requirements.txt")
+
+    assert all("streamlit" not in line.lower() for line in core_lines)
+    assert "-r requirements.txt" in ui_root_lines
+
+    expected_cloud_lines = core_lines + [
+        line for line in ui_root_lines if line != "-r requirements.txt"
+    ]
+    assert ui_cloud_lines == expected_cloud_lines

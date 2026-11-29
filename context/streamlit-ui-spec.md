@@ -1,6 +1,6 @@
 # Streamlit UI Spec
 
-Status: implemented (PR 4 `feat/streamlit-ui`; manual Community Cloud deployment pending).
+Status: implemented (PR #20 `feat/streamlit-ui`, hardened for Cloud deployment in PR #21 `fix/audit-polish-and-cloud-deploy` with 17 UI `AppTest` tests; manual Community Cloud deployment pending).
 Date: 2026-11-29 (originally proposed 2026-11-07).
 
 This is the spec for the confirmed next unit: a thin Streamlit UI in
@@ -81,7 +81,9 @@ dependency.
 
 Streamlit stays out of the core `requirements.txt`:
 
-- `requirements-ui.txt`: `streamlit>=1.66,<2.0`, plus `-r requirements.txt`.
+- `requirements-ui.txt`: `streamlit>=1.66,<2.0`, plus `-r requirements.txt` for local and CI installs.
+- `ui/requirements.txt`: explicit pinned package list matching `requirements.txt` + `requirements-ui.txt`, placed alongside `ui/app.py` for Streamlit Community Cloud auto-discovery (Community Cloud ignores custom dependency filenames like `requirements-ui.txt`).
+- `.streamlit/config.toml`: repo-root configuration disabling telemetry (`gatherUsageStats = false`).
 - Core installs keep working for CLI and Docker users exactly as today.
 - The UI-only CI job installs the UI requirements.
 
@@ -92,8 +94,9 @@ until one file becomes unwieldy.
 
 - **Sidebar**: schema select from `config.SCHEMA_REGISTRY` keys, file
   uploader (`st.file_uploader`, CSV), "Use local demo data" checkbox
-  enabled only when `data/turbine.csv` exists, output format picker
-  (Excel / HTML / both), Run button.
+  enabled only when `data/turbine.csv` (`config.DEMO_DATA_FILENAME`)
+  exists and `wind` (`config.DEMO_SCHEMA`) is selected, output format
+  picker (Excel / HTML / both), Run button.
 - **Main area**, after a run: KPI cards from the shared headline
   statistics builder, narrative paragraph, then tabs: Overview,
   Anomalies, Data Quality, Power Curve (shown only when `"power_curve"`
@@ -135,8 +138,12 @@ limits and behaviour as of 2026-11-07:
 - one private app per account, no custom domains;
 - Debian 11 environment, Python 3.12 by default, version selectable
   from maintained releases;
-- dependencies come from `requirements*.txt`, so the UI requirements
-  file must be the app's requirements file and must pin Streamlit.
+- dependencies come from `requirements.txt` (never custom filenames like
+  `requirements-ui.txt`). When the entrypoint is `ui/app.py`, Community
+  Cloud checks `ui/requirements.txt` first before falling back to root
+  `requirements.txt`, so `ui/requirements.txt` pins the core packages
+  plus Streamlit while root `requirements.txt` stays Streamlit-free.
+  Repo-root `.streamlit/config.toml` sets `gatherUsageStats = false`.
 
 Deployment is a human step: create the app from the repository, set
 `ui/app.py` as the entrypoint, Python 3.12, and note the sleep caveat
@@ -151,7 +158,7 @@ post-GC RSS).
 
 1. Python floor change (3.11+), CI matrix 3.11/3.12, Docker 3.12 — **done (PR 3)**.
 2. Pipeline facade extraction (`pipeline.py`), no CLI behaviour change — **done (PR 3)**.
-3. UI implementation (`ui/app.py`, `ui/__init__.py`), `requirements-ui.txt`, `tests/test_ui_app.py`, CI `ui` job, peak RAM verification, README & context sync — **done (PR 4)**.
+3. UI implementation (`ui/app.py`, `ui/__init__.py`), `requirements-ui.txt`, `ui/requirements.txt`, `.streamlit/config.toml`, `tests/test_ui_app.py` (17 `AppTest` tests), CI `ui` job, peak RAM verification, Cloud deployment hardening, README & context sync — **done (PR #20 / PR #21)**.
 4. Community Cloud deployment, human step, link added to README.
 
 ## Acceptance criteria

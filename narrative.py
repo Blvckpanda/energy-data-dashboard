@@ -14,6 +14,8 @@ the distribution kind — adding a schema requires no changes here.
 No files are written. No side effects.
 """
 
+from typing import Any
+
 import pandas as pd
 
 import config
@@ -197,6 +199,298 @@ def power_curve_headers(cfg: dict) -> dict:
     }
 
 
+def format_kpi_value(
+    label: str,
+    value: float | int,
+    cfg: dict[str, Any],
+) -> str:
+    """
+    Format a headline KPI value for HTML and UI display.
+
+    Parameters:
+        label (str): plain-English KPI label from build_headline_stats
+        value (float | int): raw numeric statistic value
+        cfg (dict[str, Any]): schema config from config.SCHEMA_REGISTRY
+
+    Returns:
+        str: formatted KPI display string (percent/decimal ratio,
+            thousands-separated integer/float, or em-dash for NaN)
+
+    Assumptions:
+        - cfg contains ratio_label and optional ratio_is_percent
+    """
+    ratio_label = f"Mean {cfg['ratio_label']}"
+    if pd.isna(value):
+        return "—"
+    if label == ratio_label:
+        if cfg.get("ratio_is_percent", True):
+            return f"{value:.1f}%"
+        return f"{value:,.3f}"
+    if isinstance(value, int):
+        return f"{value:,}"
+    if abs(float(value)) >= 1000:
+        return f"{value:,.2f}"
+    return f"{value:g}"
+
+
+def format_lost_energy(lost_kwh: float) -> str:
+    """
+    Format estimated lost energy in kWh or MWh depending on magnitude.
+
+    Parameters:
+        lost_kwh (float): total estimated lost energy in kWh
+
+    Returns:
+        str: formatted energy string scaled to MWh at or above
+            config.ANOMALY_MWH_THRESHOLD_KWH, otherwise kWh
+
+    Assumptions:
+        - lost_kwh is a finite numeric value in kWh
+    """
+    if lost_kwh >= config.ANOMALY_MWH_THRESHOLD_KWH:
+        return f"{lost_kwh / 1000.0:,.1f} MWh"
+    return f"{lost_kwh:,.1f} kWh"
+
+
+def quality_log_labels() -> tuple[dict[str, str], dict[str, str]]:
+    """
+    Return plain-English label maps for data-quality log entries.
+
+    Returns:
+        tuple[dict[str, str], dict[str, str]]: (issue_labels, action_labels)
+            mapping raw CSV log codes to human-readable descriptions
+
+    Assumptions:
+        - Keys match the issue_type and action_taken values written by clean.py
+    """
+    issue_labels = {
+        "duplicate": "duplicate rows",
+        "null": "missing values",
+        "type_coercion": "non-numeric entries",
+        "date_parse_failure": "date parsing failures",
+        "alternate_date_format": "alternate registered date format used",
+        "scale_plausibility": "implausible AC/DC power ratio",
+        "unit_scaling": "explicit DC power scaling applied",
+    }
+    action_labels = {
+        "dropped": "rows dropped",
+        "filled_median": "values filled with column median",
+        "coerced": "values coerced",
+        "flagged": "rows flagged for review",
+        "scaled": "values explicitly scaled",
+    }
+    return issue_labels, action_labels
+
+
+def summarize_quality_rows(
+    quality_rows: list[dict[str, str]],
+) -> list[tuple[str, str]]:
+    """
+    Aggregate filtered quality-log rows into plain-English summary pairs.
+
+    Parameters:
+        quality_rows (list[dict[str, str]]): log rows filtered to the
+            active run IDs with positive row_count
+
+    Returns:
+        list[tuple[str, str]]: sorted (Cleaning Check, Rows Affected)
+            display pairs shared by html_export.py and ui/app.py
+
+    Assumptions:
+        - Each row contains config.LOG_FIELD_ISSUE_TYPE,
+          config.LOG_FIELD_ACTION_TAKEN, and config.LOG_FIELD_ROW_COUNT
+    """
+    counts: dict[tuple[str, str], int] = {}
+    for row in quality_rows:
+        key = (
+            row[config.LOG_FIELD_ISSUE_TYPE],
+            row[config.LOG_FIELD_ACTION_TAKEN],
+        )
+        counts[key] = counts.get(key, 0) + int(row[config.LOG_FIELD_ROW_COUNT])
+
+    issue_labels, action_labels = quality_log_labels()
+    return [
+        (
+            issue_labels.get(issue, issue),
+            f"{count:,} {action_labels.get(action, action)}",
+        )
+        for (issue, action), count in sorted(counts.items())
+    ]
+
+
+def format_anomaly_types(
+    series: pd.Series,
+    *,
+    na_value: str | None = "Unknown",
+) -> pd.Series:
+    """
+    Map raw anomaly_type codes to plain-English fault category labels.
+
+    Parameters:
+        series (pd.Series): series of raw anomaly_type strings
+        na_value (str | None): replacement value when an entry is NaN
+
+    Returns:
+        pd.Series: series of plain-English fault labels
+
+    Assumptions:
+        - series contains string anomaly codes or NaN
+    """
+    return series.map(
+        lambda val: (
+            config.ANOMALY_TYPE_LABELS.get(
+                str(val), str(val).replace("_", " ").title()
+            )
+            if pd.notna(val)
+            else na_value
+        )
+    )
+
+
+def build_fault_breakdown(
+    anomalies_df: pd.DataFrame | None,
+) -> tuple[int, float, pd.DataFrame]:
+    """
+    Aggregate detected anomalies into fault-category summary statistics.
+
+    Parameters:
+        anomalies_df (pd.DataFrame | None): output of detect.detect()
+
+    Returns:
+        tuple[int, float, pd.DataFrame]: total flagged count, total
+            estimated lost energy (kWh), and sorted fault-breakdown
+            DataFrame shared by html_export.py and ui/app.py
+
+    Assumptions:
+        - Non-empty anomalies_df includes anomaly_type, deviation, and
+          lost_energy_kwh columns
+    """
+    if anomalies_df is None or anomalies_df.empty:
+        return 0, 0.0, pd.DataFrame()
+
+    total = int(len(anomalies_df))
+    total_lost_kwh = _anomaly_lost_energy_kwh(anomalies_df)
+
+    groups: list[tuple[int, str, float, float, float]] = []
+    for atype, group in anomalies_df.groupby("anomaly_type", dropna=False):
+        key = "" if pd.isna(atype) else str(atype)
+        label = config.ANOMALY_TYPE_LABELS.get(
+            key, key.replace("_", " ").title() or "Unknown"
+        )
+        count = int(len(group))
+        share_pct = round(count / total * 100.0, 1)
+        mean_dev = (
+            float(group["deviation"].mean())
+            if "deviation" in group.columns and not group["deviation"].isna().all()
+            else 0.0
+        )
+        lost_kwh = (
+            float(group["lost_energy_kwh"].sum())
+            if "lost_energy_kwh" in group.columns
+            else 0.0
+        )
+        groups.append((count, label, share_pct, mean_dev, lost_kwh))
+    groups.sort(key=lambda item: (-item[0], item[1]))
+
+    breakdown_df = pd.DataFrame(
+        [
+            {
+                "Fault Type": label,
+                "Intervals Flagged": count,
+                "Share (%)": share_pct,
+                "Mean Deviation (kW)": round(mean_dev, 1),
+                "Estimated Lost Energy (kWh)": round(lost_kwh, 1),
+            }
+            for count, label, share_pct, mean_dev, lost_kwh in groups
+        ]
+    )
+    return total, total_lost_kwh, breakdown_df
+
+
+def anomaly_table_headers(cfg: dict[str, Any]) -> dict[str, str]:
+    """
+    Build plain-English column headers for the Anomaly Report table.
+
+    Shared by export.py and ui/app.py so Excel exports and UI previews
+    never disagree on anomaly column names.
+
+    Parameters:
+        cfg (dict[str, Any]): schema config from config.SCHEMA_REGISTRY
+
+    Returns:
+        dict[str, str]: mapping of anomaly DataFrame columns to display
+            headers
+
+    Assumptions:
+        - cfg contains datetime_col, primary_power_col, primary_label,
+          and display_names
+    """
+    headers = {
+        cfg["datetime_col"]: "Timestamp",
+        "source_file": "Source File",
+        cfg["primary_power_col"]: cfg["primary_label"],
+        "expected_power": "Expected Power (kW)",
+        "anomaly_type": "Fault Category",
+        "deviation": "Power Deviation (kW)",
+        "lost_energy_kwh": "Estimated Lost Energy (kWh)",
+    }
+    anomaly_cfg = cfg.get("anomaly", {})
+    for opt_key in ("plant_col", "asset_id_col"):
+        col_name = cfg.get(opt_key) or anomaly_cfg.get(opt_key)
+        if col_name:
+            headers[col_name] = cfg["display_names"].get(col_name, col_name)
+    return headers
+
+
+def rollup_plant_summary(
+    plant_df: pd.DataFrame,
+    cfg: dict[str, Any],
+) -> pd.DataFrame:
+    """
+    Aggregate interval-level plant summary rows to a compact daily roll-up.
+
+    Shared by html_export.py and ui/app.py when interval rows exceed
+    config.HTML_PLANT_SUMMARY_MAX_INTERVAL_ROWS.
+
+    Parameters:
+        plant_df (pd.DataFrame): interval-level plant summary DataFrame
+        cfg (dict[str, Any]): schema config from config.SCHEMA_REGISTRY
+
+    Returns:
+        pd.DataFrame: daily plant summary with plain-English column headers
+
+    Assumptions:
+        - cfg defines plant_col, datetime_col, primary_power_col,
+          reference_col, ratio_name, interval_minutes, and display_names
+        - plant_df[datetime_col] is datetime64
+    """
+    plant_col = cfg["plant_col"]
+    datetime_col = cfg["datetime_col"]
+    primary = cfg["primary_power_col"]
+    reference = cfg["reference_col"]
+    ratio = cfg["ratio_name"]
+    hours_per_interval = cfg["interval_minutes"] / 60.0
+
+    work = plant_df.copy()
+    work["_date"] = work[datetime_col].dt.date
+    daily = work.groupby([plant_col, "_date"], as_index=False).agg(
+        daily_energy=(primary, lambda s: float(s.sum()) * hours_per_interval),
+        mean_ref=(reference, "mean"),
+        peak_inverters=("inverter_count", "max"),
+        mean_ratio=(ratio, "mean"),
+    )
+    return daily.rename(
+        columns={
+            plant_col: cfg["display_names"].get(plant_col, "Plant ID"),
+            "_date": "Date",
+            "daily_energy": config.DAILY_ENERGY_LABEL,
+            "mean_ref": f"Mean {cfg['display_names'].get(reference, reference)}",
+            "peak_inverters": "Peak Inverters Reporting",
+            "mean_ratio": f"Mean {cfg['ratio_label']}",
+        }
+    )
+
+
 def build_narrative(results: dict, clean_df: pd.DataFrame, schema: str) -> str:
     """
     Build the 3-5 sentence narrative paragraph for the given schema.
@@ -267,7 +561,11 @@ def build_narrative(results: dict, clean_df: pd.DataFrame, schema: str) -> str:
             f"{inverter_count} {inv_word}"
         )
 
-    if pd.notna(op_mean_power):
+    if pd.isna(mean_power):
+        power_sentence = (
+            f"No valid {cfg['primary_label']} readings remained after cleaning."
+        )
+    elif pd.notna(op_mean_power):
         power_sentence = (
             f"Mean {cfg['primary_label']} was {mean_power:,.1f} across all "
             f"recorded intervals ({op_mean_power:,.1f} during operational "
@@ -306,10 +604,7 @@ def build_narrative(results: dict, clean_df: pd.DataFrame, schema: str) -> str:
     anomaly_count = len(anomalies_df)
     if anomaly_count > 0:
         lost_kwh = _anomaly_lost_energy_kwh(anomalies_df)
-        if lost_kwh >= config.ANOMALY_MWH_THRESHOLD_KWH:
-            lost_str = f"{lost_kwh / 1000.0:,.1f} MWh"
-        else:
-            lost_str = f"{lost_kwh:,.1f} kWh"
+        lost_str = format_lost_energy(lost_kwh)
         counts = anomalies_df["anomaly_type"].value_counts()
         parts = [
             f"{int(cnt):,} "
@@ -432,6 +727,11 @@ def _peak_month_sentence(results: dict, cfg: dict) -> str:
     """
     monthly = results["monthly"]
     primary = cfg["primary_power_col"]
+    if monthly.empty or not monthly[primary].notna().any():
+        return (
+            "No monthly mean output data is available to identify a peak "
+            "resource period."
+        )
     peak_month = monthly[primary].idxmax()
     return (
         f"Peak mean output occurred in {peak_month.strftime('%B %Y')}, "
@@ -456,6 +756,11 @@ def _top_unit_sentence(results: dict, cfg: dict) -> str:
     unit_label = cfg["display_names"].get(
         cfg["distribution"]["group_col"], "unit"
     )
+    if distribution.empty or not distribution["mean"].notna().any():
+        return (
+            f"No {unit_label} output data is available to identify a "
+            "top-performing unit."
+        )
     best_unit = distribution["mean"].idxmax()
     best_mean = distribution.loc[best_unit, "mean"]
     return (

@@ -59,22 +59,6 @@ def _solar_weather_frames() -> tuple[pd.DataFrame, pd.DataFrame]:
     return pd.DataFrame(gen_rows), pd.DataFrame(weather_rows)
 
 
-def _format_expected_kpi(label: str, value: float | int, cfg: dict) -> str:
-    """Mirror html_export KPI formatting for parity assertions."""
-    ratio_label = f"Mean {cfg['ratio_label']}"
-    if pd.isna(value):
-        return "—"
-    if label == ratio_label:
-        if cfg.get("ratio_is_percent", True):
-            return f"{value:.1f}%"
-        return f"{value:,.3f}"
-    if isinstance(value, int):
-        return f"{value:,}"
-    if abs(float(value)) >= 1000:
-        return f"{value:,.2f}"
-    return f"{value:g}"
-
-
 def test_ui_initial_render_and_registry_schema_list():
     """Initial UI render populates schema options from config.SCHEMA_REGISTRY."""
     at = _new_app().run()
@@ -213,7 +197,7 @@ def test_ui_end_to_end_synthetic_parity_all_schemas(
     metric_map = {m.label: m.value for m in at.metric}
     for label, value in expected_stats:
         assert label in metric_map
-        assert metric_map[label] == _format_expected_kpi(label, value, cfg)
+        assert metric_map[label] == narrative.format_kpi_value(label, value, cfg)
 
     assert any(expected_narrative in box.value for box in at.info)
     assert len(at.download_button) == 2
@@ -368,3 +352,63 @@ def test_ui_plant_summary_daily_rollup_above_threshold(tmp_path, monkeypatch):
     assert len(ps_tab.dataframe) == 1
     assert config.DAILY_ENERGY_LABEL in ps_tab.dataframe[0].value.columns
     assert not config.LOG_PATH.exists()
+
+
+def test_ui_local_demo_disabled_for_non_demo_schema_even_when_file_exists(
+    wind_df, tmp_path, monkeypatch
+):
+    """Use local demo data stays disabled when solar is selected even if turbine.csv exists."""
+    demo_dir = tmp_path / "demo_data"
+    demo_dir.mkdir()
+    wind_df.to_csv(demo_dir / config.DEMO_DATA_FILENAME, index=False)
+    monkeypatch.setattr(config, "DATA_DIR", demo_dir)
+
+    at = _new_app().run()
+    assert at.sidebar.checkbox[0].disabled is False
+
+    at.sidebar.selectbox[0].select("solar").run()
+    assert not at.exception
+    assert at.sidebar.checkbox[0].disabled is True
+
+
+@pytest.mark.parametrize(
+    "filename,payload",
+    [
+        ("empty.csv", b""),
+        ("bad_utf8.csv", b"\xff\xfe\x00\x80"),
+    ],
+)
+def test_ui_malformed_csv_upload_shows_plain_error_without_traceback(
+    tmp_path, monkeypatch, filename, payload
+):
+    """Empty or undecodable CSV bytes surface a plain-English st.error."""
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "no_demo")
+    at = _new_app().run()
+    at.sidebar.file_uploader[0].set_value((filename, payload, "text/csv"))
+    at.sidebar.button[0].click().run()
+
+    assert not at.exception
+    assert len(at.error) == 1
+    assert "Could not read uploaded CSV file" in at.error[0].value
+    assert "Traceback" not in at.error[0].value
+
+
+def test_ui_app_is_importable_without_executing_main(monkeypatch):
+    """Importing ui.app must not invoke main() at module level (Invariant 3)."""
+    import importlib
+    import sys
+
+    called = False
+
+    def _fake_set_page_config(*args, **kwargs):
+        nonlocal called
+        called = True
+
+    import streamlit as st
+
+    monkeypatch.setattr(st, "set_page_config", _fake_set_page_config)
+    sys.modules.pop("ui.app", None)
+    import ui.app  # noqa: F401
+
+    importlib.reload(ui.app)
+    assert called is False
