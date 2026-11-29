@@ -42,7 +42,8 @@ The script runs the CLI in a temporary folder with an isolated quality log, copi
 | Charting     | Matplotlib + Seaborn   | Figure generation and `.png` export           |
 | Excel export | openpyxl 3.x            | Workbook assembly, sheet writing, image embed |
 | HTML export  | base64 (stdlib)         | Self-contained single-file report generation  |
-| Testing      | pytest                  | Automated regression coverage                 |
+| Web UI       | Streamlit >= 1.66       | Optional presentation-only web UI (`ui/app.py`) |
+| Testing      | pytest                  | Automated regression + AppTest UI coverage    |
 | CLI          | argparse (stdlib)      | Argument parsing (no extra dependency)        |
 
 ---
@@ -73,8 +74,16 @@ conda activate energy-dashboard
 
 **3. Install dependencies**
 
+Core CLI & pipeline dependencies:
+
 ```bash
 pip install -r requirements.txt
+```
+
+Optional Streamlit web UI dependencies (kept separate so CLI and Docker installs stay lean):
+
+```bash
+pip install -r requirements-ui.txt
 ```
 
 **4. Add your dataset**
@@ -230,6 +239,24 @@ python main.py --file data/turbine.csv --format both   # Excel + HTML
 python main.py --help
 ```
 
+### Run the Web UI (Streamlit)
+
+```bash
+pip install -r requirements-ui.txt
+streamlit run ui/app.py
+```
+
+The web UI is strictly a presentation layer over `pipeline.py`, `config.py`, and `narrative.py`. Sidebar controls (schema list, conditional weather CSV upload, conditional DC power scale input, and local demo option when `data/turbine.csv` exists) derive dynamically from `config.SCHEMA_REGISTRY`. Each run executes inside an isolated `tempfile.TemporaryDirectory`, surfaces errors as plain-English messages without tracebacks, renders KPI cards matching the CLI/HTML report, displays dynamic tabs (`Overview`, `Anomalies`, `Data Quality`, conditional `Power Curve` / `Plant Summary`, `Charts`), and provides `.xlsx` / `.html` download buttons without modifying `output/` or `logs/data_quality.log`.
+
+### Deploy to Streamlit Community Cloud (Manual)
+
+1. Open [Streamlit Community Cloud](https://share.streamlit.io/) and create a new app pointing to `Blvckpanda/energy-data-dashboard` on branch `main`.
+2. Set **Main file path** to `ui/app.py` and **Python version** to `3.12`.
+3. Dependencies are resolved from `requirements-ui.txt` (which includes `-r requirements.txt` and `streamlit>=1.66,<2.0`), while `requirements.txt` remains Streamlit-free for CLI and Docker users.
+4. **Operational notes**:
+   - **12-hour inactivity sleep**: Community Cloud puts idle public apps to sleep after 12 hours without visitors and wakes them on the next click.
+   - **Memory headroom**: Local Windows `K32GetProcessMemoryInfo` measurement on the full 50,530-row wind dataset (`data/turbine.csv`, `fmt="both"`) peaked at **346.1 MB RSS** via `AppTest` (**319.8 MB RSS** pipeline-only), well within Community Cloud's 690 MB–2.7 GB RAM limits.
+
 **Example terminal output (real `data/turbine.csv` run):**
 
 ```
@@ -336,18 +363,23 @@ visualise.py ── Trend · Scatter · Bar · Anomaly timeline → *.png
 
 ```bash
 pip install -r requirements-dev.txt
-pytest
+pytest --ignore=tests/test_ui_app.py   # core pipeline suite (no Streamlit needed)
+
+# Optional UI suite (requires requirements-ui.txt)
+pip install -r requirements-ui.txt
+pytest tests/test_ui_app.py
 ```
 
-175 tests cover schema validation (including registry integrity and Excel
+189 tests (176 core tests + 13 Streamlit `AppTest` UI tests) cover schema validation (including registry integrity and Excel
 sheet-title limits), strict date parsing, cleaning rules, solar AC/DC
 plausibility and explicit scaling, daily energy kWh conversion, IEC-centred
 power-curve binning, operations-grade anomaly detection (power-curve
 residuals, curtailment/downtime, 6h sustained drops, inverter peer &
 irradiance residuals), narrative construction, chart generation, HTML
 escaping and both report exporters, batch mode, pipeline facade / import
-hygiene, and end-to-end runs for every registered schema (all on synthetic
-data, no dataset required).
+hygiene, Streamlit UI controls/parity/error handling, and end-to-end runs
+for every registered schema (all on synthetic data, no dataset required).
+In CI, the Python 3.11 and 3.12 `test` jobs stay Streamlit-free (`--ignore=tests/test_ui_app.py`), while a dedicated `ui` job on Python 3.12 installs `requirements-ui.txt` and runs `tests/test_ui_app.py`.
 
 ## Linting
 
@@ -357,8 +389,10 @@ ruff check .
 ```
 
 Ruff (E/F/W/I, line-length 100) gates CI via a dedicated lint job;
-the same command runs locally. The one exemption (E402 in
-`visualise.py`) is documented in `pyproject.toml`.
+the same command runs locally. Per-file E402 exemptions (`visualise.py`
+for matplotlib's Agg backend ordering, `scripts/refresh_demo.py`,
+`scripts/crosscheck_power_curve.py`, and `ui/app.py` for `sys.path`
+bootstrapping) are documented in `pyproject.toml`.
 
 ---
 
@@ -378,16 +412,20 @@ energy-data-dashboard/
 ├── html_export.py        # Self-contained HTML report assembly
 ├── narrative.py          # Shared narrative text generation
 ├── config.py             # All constants + SCHEMA_REGISTRY
-├── pyproject.toml        # ruff configuration
-├── requirements.txt      # Pinned runtime dependencies
+├── pyproject.toml        # ruff and pytest configuration
+├── requirements.txt      # Pinned core runtime dependencies
+├── requirements-ui.txt   # Optional Streamlit UI dependencies (-r requirements.txt)
 ├── requirements-dev.txt  # Test and lint dependencies
 ├── LICENSE               # MIT
 ├── CLAUDE.md             # Canonical AI agent rules
 │
+├── ui/
+│   ├── __init__.py       # Streamlit presentation package
+│   └── app.py            # Thin Streamlit web UI over pipeline.py & narrative.py
 ├── scripts/
 │   ├── crosscheck_power_curve.py  # IEC power-curve parity check
 │   └── refresh_demo.py            # Regenerates + stamps docs/index.html
-├── tests/                # pytest suite (synthetic data)
+├── tests/                # pytest suite (synthetic data + AppTest UI tests)
 ├── data/                 # Input CSV files (gitignored)
 ├── output/               # Generated reports and charts (gitignored)
 ├── logs/                 # data_quality.log (gitignored)

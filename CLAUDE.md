@@ -47,10 +47,11 @@ the code disagree, the code wins and the docs get updated.
   same-day report — the `_1`, `_2…` counter is enforced in BOTH
   exporters.
 - Modules do not import each other laterally. `pipeline.py` is the
-  shared orchestration facade imported by `main.py` (and UI callers);
+  shared orchestration facade imported by `main.py` and `ui/app.py`;
   stage modules import only from `config.py` and standard library /
   third-party packages (plus the sanctioned exporters → `narrative.py`
-  edge).
+  edge; `ui/app.py` imports only `config.py`, `narrative.py`, and
+  `pipeline.py`).
 - No Python traceback may reach the user. All exceptions are caught
   at the pipeline/CLI boundary (`pipeline.py` / `main.py`) and surfaced
   as plain-English messages.
@@ -63,8 +64,10 @@ the code disagree, the code wins and the docs get updated.
 ## Verification Before Finishing Any Change
 
 1. `.venv/Scripts/python.exe -m pytest -q` — all tests green
-   (175 as of PR 3 Python 3.11+ & pipeline facade; synthetic data only,
-   no dataset needed, zero warnings).
+   (189 total as of PR 4 Streamlit UI: 176 core + 13 `AppTest` UI tests;
+   synthetic data only, no dataset needed, zero warnings).
+   (`.venv/Scripts/python.exe -m pytest -q --ignore=tests/test_ui_app.py`
+   runs the 176 core tests without requiring Streamlit.)
 2. `.venv/Scripts/python.exe -m ruff check .` — clean.
 3. No invariant in `context/architecture.md` violated.
 4. Any decision made during the change is recorded in

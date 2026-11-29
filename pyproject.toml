@@ -25,3 +25,5 @@ select = ["E", "F", "W", "I"]
 # pipeline modules after a sys.path bootstrap
 "scripts/refresh_demo.py" = ["E402"]
 "scripts/crosscheck_power_curve.py" = ["E402"]
+# ui/app.py bootstraps PROJECT_ROOT onto sys.path for `streamlit run ui/app.py`
+"ui/app.py" = ["E402"]

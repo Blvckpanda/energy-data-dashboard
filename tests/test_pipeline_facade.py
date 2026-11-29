@@ -106,6 +106,24 @@ def test_invariant_7_import_graph_enforced():
     main_deps = _imported_project_modules(PROJECT_ROOT / "main.py")
     assert main_deps == {"config", "pipeline"}
 
+    ui_deps = _imported_project_modules(PROJECT_ROOT / "ui" / "app.py")
+    assert ui_deps == {"config", "narrative", "pipeline"}
+
+
+def test_ui_app_contains_no_schema_name_literals():
+    """ui/app.py must not hardcode any schema name string literals."""
+    ui_path = PROJECT_ROOT / "ui" / "app.py"
+    tree = ast.parse(ui_path.read_text(encoding="utf-8"))
+    literals = {
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+    schema_names = set(config.SCHEMA_REGISTRY.keys())
+    assert literals.isdisjoint(schema_names), (
+        f"Forbidden schema-name literal(s) in ui/app.py: {literals & schema_names}"
+    )
+
 
 @pytest.mark.parametrize("schema", sorted(config.SCHEMA_REGISTRY.keys()))
 def test_efficiency_columns_shared_contract_matches_analyse(schema):

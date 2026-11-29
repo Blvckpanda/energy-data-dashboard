@@ -37,8 +37,9 @@ full run lineage.
 5. Keep every schema-specific behaviour registry-driven — proven by
    the third schema (hydro) requiring zero pipeline-module changes.
 6. Serve as a portfolio artefact and practical operations tool with a
-   green CI gate (ruff lint + 175-test pytest suite across Python
-   3.11/3.12) and a reproducible Docker run (`python:3.12-slim`).
+   green CI gate (ruff lint + 176-test core suite across Python
+   3.11/3.12 + 13-test Streamlit `AppTest` UI job on Python 3.12) and a
+   reproducible Docker run (`python:3.12-slim`).
 
 ## Core User Flow
 
@@ -150,11 +151,17 @@ and a distribution spec (`bins` or `group_mean`).
 - CLI: `--file`, `--folder`, `--weather-file`, `--dc-scale`,
   `--log-path`, `--output`, `--schema` (registry-driven choices),
   `--format excel|html|both`.
+- Web UI: optional thin Streamlit (`>=1.66`) interface at `ui/app.py`
+  (`requirements-ui.txt`) deriving all controls and views from
+  `config.SCHEMA_REGISTRY`, `pipeline.py`, and `narrative.py` inside
+  per-run temporary directories.
 - Docker: single reproducible container, host volumes for
-  data/output/logs.
-- CI: ruff lint job gating a pytest matrix on Python 3.11/3.12, plus a
-  scoped demo-freshness workflow (Python 3.10 reached EOL in October 2026
-  and is no longer supported).
+  data/output/logs (`requirements.txt` remains Streamlit-free).
+- CI: ruff lint job gating a Streamlit-free pytest matrix on Python
+  3.11/3.12 (`--ignore=tests/test_ui_app.py`), a dedicated Python 3.12
+  `ui` job running `tests/test_ui_app.py`, plus a scoped demo-freshness
+  workflow (Python 3.10 reached EOL in October 2026 and is no longer
+  supported).
 
 ## Scope
 
@@ -166,7 +173,8 @@ and a distribution spec (`bins` or `group_mean`).
 - Matplotlib/Seaborn chart generation (four charts per run)
 - Excel + self-contained HTML export
 - Programmatic orchestration facade (`pipeline.py`) and thin CLI wrapper (`main.py`)
-- pytest suite (175 tests, fully synthetic data) with ruff gate in CI
+- Thin presentation-only Streamlit web UI (`ui/app.py` + `requirements-ui.txt`)
+- pytest suite (189 tests: 176 core + 13 UI `AppTest`, fully synthetic data) with ruff gate in CI
 - Docker packaging (`python:3.12-slim`); `context/` reference documents
 
 ### Out of Scope
@@ -179,8 +187,8 @@ and a distribution spec (`bins` or `group_mean`).
 - ML forecasting models (confirmed as a separate future companion repo
   post-Streamlit UI so this repo stays lean and focused on ETL + reporting)
 
-### Planned Inside the Scope
-- Thin Streamlit 1.67+ web UI in this repo (`ui/app.py`, PR 4)
+### Pending Human Step
+- Manual Streamlit Community Cloud deployment (`ui/app.py`, Python 3.12, `requirements-ui.txt`) and adding the live app link to `README.md`
 
 ### Planned Outside the Scope (Separate Companion Repo)
 - Wind/solar power forecasting benchmark consuming this pipeline's

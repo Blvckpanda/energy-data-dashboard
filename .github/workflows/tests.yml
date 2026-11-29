@@ -45,4 +45,25 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Run tests
-        run: pytest -v
+        run: pytest -v --ignore=tests/test_ui_app.py
+
+  ui:
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install UI and test dependencies
+        run: |
+          pip install -r requirements-ui.txt
+          pip install -r requirements-dev.txt
+          python -c "import streamlit as st; print('Streamlit version:', st.__version__)"
+
+      - name: Run UI tests
+        run: pytest -v tests/test_ui_app.py

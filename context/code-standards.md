@@ -14,9 +14,9 @@
   an explicit `.copy()` (tests assert non-mutation for analyse and
   detect).
 - `ruff check .` must pass (E/F/W/I, line-length 100) — it gates
-  CI. The only per-file exemption is E402 in `visualise.py` for
-  matplotlib's Agg-before-pyplot ordering, documented in
-  `pyproject.toml`.
+  CI. Per-file E402 exemptions (`visualise.py` for matplotlib's
+  Agg-before-pyplot ordering, `scripts/*.py` and `ui/app.py` for
+  `sys.path` bootstrapping) are documented in `pyproject.toml`.
 
 ## Python
 
@@ -147,6 +147,7 @@
 
 - `main.py` — Project root. Thin CLI entry point delegating to `pipeline.py`.
 - `pipeline.py` — Project root. Shared full-chain orchestration facade.
+- `ui/__init__.py` / `ui/app.py` — `ui/` package. Presentation-only Streamlit web UI over `pipeline.py`, `config.py`, and `narrative.py`.
 - `ingest.py` — Project root. Load and validate.
 - `clean.py` — Project root. Clean and log.
 - `analyse.py` — Project root. Statistics and aggregations.
@@ -165,7 +166,6 @@
 - `output/` — Generated `.xlsx` / `.html` reports.
 - `output/charts/` — Generated `.png` chart figures.
 - `logs/` — `data_quality.log`. Append-only.
-- `requirements.txt` / `requirements-dev.txt` — Pinned runtime /
-  dev dependencies.
+- `requirements.txt` / `requirements-ui.txt` / `requirements-dev.txt` — Pinned core runtime / optional Streamlit UI / dev dependencies.
 - `README.md` — Project root. Usage documentation.
 - `LICENSE` — Project root. MIT.
