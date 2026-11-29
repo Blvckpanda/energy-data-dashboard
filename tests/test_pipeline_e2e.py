@@ -204,3 +204,34 @@ def test_load_print_shared_between_single_and_batch(
     # Two valid files print [LOAD]; broken.csv fails validation before it
     assert batch_out.count("[LOAD]") == 2
     assert "[LOAD] 20 rows × 5 columns" in batch_out
+
+
+def test_run_batch_anomaly_report_includes_source_file_and_lost_energy(
+    wind_df, tmp_path, monkeypatch
+):
+    """Batch Anomaly Report includes Source File, Expected Power, and Lost Energy."""
+    _isolate(tmp_path, monkeypatch)
+    folder = tmp_path / "batch_anom"
+    folder.mkdir()
+
+    df_a = wind_df.copy()
+    df_a.loc[10, config.COL_ACTIVE_POWER] = 0.0  # ws=7.0 curtailment on site_a
+    df_a.to_csv(folder / "site_a.csv", index=False)
+    wind_df.to_csv(folder / "site_b.csv", index=False)
+
+    output_dir = tmp_path / "output"
+    main.run_batch(folder, output_dir, schema="wind", fmt="both")
+
+    wb = openpyxl.load_workbook(next(output_dir.glob("report_*.xlsx")))
+    ws = wb["Anomaly Report"]
+    headers = {
+        ws.cell(row=1, column=c).value for c in range(1, ws.max_column + 1)
+    }
+    assert "Source File" in headers
+    assert "Expected Power (kW)" in headers
+    assert "Estimated Lost Energy (kWh)" in headers
+
+    html = next(output_dir.glob("report_*.html")).read_text(encoding="utf-8")
+    assert "Anomalies Flagged" in html
+    assert "Estimated Lost Energy" in html
+    assert "Curtailment / Downtime" in html

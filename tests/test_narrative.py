@@ -18,7 +18,7 @@ def _results_for(df: pd.DataFrame, schema: str) -> dict:
     import detect
     clean_df, _ = clean.clean(df, schema=schema)
     results = analyse.analyse(clean_df, schema=schema)
-    results["anomalies"] = detect.detect(clean_df, schema=schema)
+    results["anomalies"] = detect.detect(clean_df, schema=schema, results=results)
     return results
 
 
@@ -92,7 +92,9 @@ def test_narrative_solar_weather_singular_plant_and_daylight_hours(
     )
     clean_df, _ = clean.clean(merged, schema="solar_weather")
     results = analyse.analyse(clean_df, schema="solar_weather")
-    results["anomalies"] = detect.detect(clean_df, schema="solar_weather")
+    results["anomalies"] = detect.detect(
+        clean_df, schema="solar_weather", results=results
+    )
     text = narrative.build_narrative(results, clean_df, "solar_weather")
 
     # 4 active 15-minute intervals = 1 hour (not 2 hours with nighttime!)
@@ -142,10 +144,47 @@ def test_narrative_anomaly_sentence(wind_df):
 
     text = narrative.build_narrative(results, clean_df, "wind")
 
-    if count > 0:
-        assert f"{count} anomalous readings" in text
+    if count == 1:
+        assert "1 anomalous reading was flagged" in text
+        assert "estimated lost energy" in text
+    elif count > 1:
+        assert f"{count:,} anomalous readings were flagged" in text
+        assert "estimated lost energy" in text
     else:
-        assert "No anomalous readings" in text
+        assert "No anomalous readings were flagged" in text
+
+
+def test_headline_stats_and_narrative_include_lost_energy_units(wind_df):
+    """Headline stats surface Anomalies Flagged and switch kWh -> MWh at 1,000 kWh."""
+    df = wind_df.copy()
+    df.loc[10, config.COL_ACTIVE_POWER] = 0.0  # ws=7.0 -> ~33 kWh lost
+    clean_df, _ = clean.clean(df, schema="wind")
+    results = _results_for(df, "wind")
+
+    stats = dict(narrative.build_headline_stats(
+        results, clean_df, config.SCHEMA_REGISTRY["wind"]
+    ))
+    assert stats["Anomalies Flagged"] == len(results["anomalies"])
+    assert "Estimated Lost Energy (kWh)" in stats
+    assert stats["Estimated Lost Energy (kWh)"] > 0
+
+    text = narrative.build_narrative(results, clean_df, "wind")
+    assert "curtailment / downtime" in text
+    assert "kWh of estimated lost energy" in text
+    for raw_key in config.ANOMALY_TYPE_LABELS:
+        assert raw_key not in text
+
+    # Scale lost energy above 1,000 kWh -> switches to MWh
+    big_anomalies = results["anomalies"].copy()
+    big_anomalies["lost_energy_kwh"] = 0.0
+    big_anomalies.loc[big_anomalies.index[0], "lost_energy_kwh"] = 2500.0
+    results_mwh = {**results, "anomalies": big_anomalies}
+    stats_mwh = dict(narrative.build_headline_stats(
+        results_mwh, clean_df, config.SCHEMA_REGISTRY["wind"]
+    ))
+    assert stats_mwh["Estimated Lost Energy (MWh)"] == 2.5
+    text_mwh = narrative.build_narrative(results_mwh, clean_df, "wind")
+    assert "2.5 MWh of estimated lost energy" in text_mwh
 
 
 def test_narrative_wind_names_iec_61400_12_1(wind_df):

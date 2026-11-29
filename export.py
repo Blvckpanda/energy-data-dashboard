@@ -385,7 +385,8 @@ def _write_charts(ws, chart_paths: list[Path], cfg: dict) -> None:
 
 def _write_anomalies(ws, anomalies_df: pd.DataFrame, cfg: dict) -> None:
     """
-    Write the anomaly report to the Anomaly Report sheet.
+    Write the anomaly report to the Anomaly Report sheet with
+    plain-English headers and fault category labels.
 
     Parameters:
         ws: openpyxl Worksheet
@@ -394,14 +395,37 @@ def _write_anomalies(ws, anomalies_df: pd.DataFrame, cfg: dict) -> None:
 
     Returns:
         None
+
+    Assumptions:
+        - anomalies_df follows detect.detect() output columns
     """
     headers = {
         cfg["datetime_col"]: "Timestamp",
+        "source_file": "Source File",
         cfg["primary_power_col"]: cfg["primary_label"],
-        "anomaly_type": "Detection Method",
-        "deviation": "Deviation from Mean",
+        "expected_power": "Expected Power (kW)",
+        "anomaly_type": "Fault Category",
+        "deviation": "Power Deviation (kW)",
+        "lost_energy_kwh": "Estimated Lost Energy (kWh)",
     }
-    _write_dataframe(ws, anomalies_df, plain_headers=headers)
+    anomaly_cfg = cfg.get("anomaly", {})
+    for opt_key in ("plant_col", "asset_id_col"):
+        col_name = cfg.get(opt_key) or anomaly_cfg.get(opt_key)
+        if col_name:
+            headers[col_name] = cfg["display_names"].get(col_name, col_name)
+
+    display_df = anomalies_df.copy()
+    if "anomaly_type" in display_df.columns and not display_df.empty:
+        display_df["anomaly_type"] = display_df["anomaly_type"].map(
+            lambda val: (
+                config.ANOMALY_TYPE_LABELS.get(
+                    str(val), str(val).replace("_", " ").title()
+                )
+                if pd.notna(val) else None
+            )
+        )
+    display_df = display_df.where(pd.notna(display_df), None)
+    _write_dataframe(ws, display_df, plain_headers=headers)
 
 
 def _write_quality_log(

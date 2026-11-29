@@ -147,6 +147,47 @@ HYDRO_MEDIAN_FILL_COLUMNS = [
 HYDRO_MIN_GENERATED  = 0  # exclusive — Generated_Power > 0 required
 HYDRO_MIN_THEORETICAL = 0  # exclusive — Theoretical_Potential > 0 required
 
+# ── Anomaly Detection ─────────────────────────────────────────────
+ANOMALY_WIND_CURTAILMENT_MIN_WS  = 4.0     # m/s: skip 3.0-3.9 cut-in hysteresis
+ANOMALY_MAD_K                    = 3.5     # MAD multiplier for residual outliers
+ANOMALY_MAD_SCALE                = 1.4826  # normal-distribution MAD scale factor
+ANOMALY_MIN_REL_DEVIATION        = 0.15    # >=15% relative deviation from expected
+ANOMALY_MIN_EXPECTED_KW          = 100.0   # min expected kW for residual/rolling checks
+ANOMALY_ROLLING_WINDOW_DURATION  = "6h"    # time-indexed rolling window duration
+ANOMALY_ROLLING_DROP_PCT         = 0.20    # >20% rolling mean shortfall to flag
+ANOMALY_SOLAR_MIN_PEERS          = 3       # min reporting inverters for peer checks
+ANOMALY_SOLAR_MIN_PEER_MEDIAN_KW = 50.0    # min peer median AC power (kW)
+ANOMALY_SOLAR_PEER_UNDERPERF_PCT = 0.25    # >25% below peer median to flag
+ANOMALY_IRRADIANCE_BIN_WIDTH     = 50.0    # W/m2 bin width for plant irradiance curve
+ANOMALY_IRRADIANCE_MIN_SAMPLES   = 3       # min samples per irradiance bin
+ANOMALY_PLANT_ASSET_LABEL        = "Plant-wide"
+ANOMALY_MWH_THRESHOLD_KWH        = 1000.0  # switch kWh -> MWh display at >=1,000 kWh
+
+ANOMALY_TYPE_CURTAILMENT       = "curtailment_or_downtime"
+ANOMALY_TYPE_SUSTAINED_UNDER   = "sustained_underperformance"
+ANOMALY_TYPE_POINT_UNDER       = "point_underperformance"
+ANOMALY_TYPE_POINT_OVER        = "point_overperformance"
+ANOMALY_TYPE_INVERTER_OFFLINE  = "inverter_offline"
+ANOMALY_TYPE_PEER_UNDER        = "peer_underperformance"
+
+ANOMALY_TYPE_LABELS = {
+    ANOMALY_TYPE_CURTAILMENT:      "Curtailment / Downtime",
+    ANOMALY_TYPE_SUSTAINED_UNDER:  "Sustained Underperformance",
+    ANOMALY_TYPE_POINT_UNDER:      "Point Underperformance",
+    ANOMALY_TYPE_POINT_OVER:       "Point Overperformance",
+    ANOMALY_TYPE_INVERTER_OFFLINE: "Inverter Offline",
+    ANOMALY_TYPE_PEER_UNDER:       "Peer Underperformance",
+}
+
+ANOMALY_TYPE_COLORS = {
+    ANOMALY_TYPE_CURTAILMENT:      "#D62728",
+    ANOMALY_TYPE_SUSTAINED_UNDER:  "#E6550D",
+    ANOMALY_TYPE_POINT_UNDER:      "#F39C12",
+    ANOMALY_TYPE_POINT_OVER:       "#8E44AD",
+    ANOMALY_TYPE_INVERTER_OFFLINE: "#C0392B",
+    ANOMALY_TYPE_PEER_UNDER:       "#D35400",
+}
+
 # ── Schema Registry ────────────────────────────────────────────────
 # Adding a new schema requires ONLY a column-constant block above and
 # one registry entry here. Pipeline modules derive everything else —
@@ -193,6 +234,9 @@ HYDRO_MIN_THEORETICAL = 0  # exclusive — Theoretical_Potential > 0 required
 #                            sufficient (IEC expects >=30 minutes of data)
 #   methodology_note         optional — plain-English methodology and
 #                            deviation disclosure
+#   anomaly                  anomaly-detection config dict:
+#                            strategy ("power_curve_residual" or
+#                            "inverter_peer") and strategy thresholds
 SCHEMA_REGISTRY = {
     "wind": {
         "required_columns": [
@@ -243,6 +287,16 @@ SCHEMA_REGISTRY = {
             "bins":  WIND_DIRECTION_BINS,
             "edges": WIND_DIRECTION_EDGES,
         },
+        "anomaly": {
+            "strategy":                  "power_curve_residual",
+            "curtailment_min_secondary": ANOMALY_WIND_CURTAILMENT_MIN_WS,
+            "mad_k":                     ANOMALY_MAD_K,
+            "mad_scale":                 ANOMALY_MAD_SCALE,
+            "min_rel_deviation":         ANOMALY_MIN_REL_DEVIATION,
+            "min_expected_kw":           ANOMALY_MIN_EXPECTED_KW,
+            "rolling_window":            ANOMALY_ROLLING_WINDOW_DURATION,
+            "rolling_drop_pct":          ANOMALY_ROLLING_DROP_PCT,
+        },
     },
     "solar": {
         "required_columns": [
@@ -286,6 +340,15 @@ SCHEMA_REGISTRY = {
             "kind":      "group_mean",
             "group_col": COL_SOURCE_KEY,
             "value_col": COL_AC_POWER,
+        },
+        "anomaly": {
+            "strategy":            "inverter_peer",
+            "plant_col":           COL_PLANT_ID,
+            "asset_id_col":        COL_SOURCE_KEY,
+            "min_peers":           ANOMALY_SOLAR_MIN_PEERS,
+            "min_peer_median_kw":  ANOMALY_SOLAR_MIN_PEER_MEDIAN_KW,
+            "peer_underperf_pct":  ANOMALY_SOLAR_PEER_UNDERPERF_PCT,
+            "irradiance_residual": False,
         },
     },
     "solar_weather": {
@@ -356,6 +419,22 @@ SCHEMA_REGISTRY = {
             "group_col": COL_SOURCE_KEY,
             "value_col": COL_AC_POWER,
         },
+        "anomaly": {
+            "strategy":               "inverter_peer",
+            "plant_col":              COL_PLANT_ID,
+            "asset_id_col":           COL_SOURCE_KEY,
+            "min_peers":              ANOMALY_SOLAR_MIN_PEERS,
+            "min_peer_median_kw":     ANOMALY_SOLAR_MIN_PEER_MEDIAN_KW,
+            "peer_underperf_pct":     ANOMALY_SOLAR_PEER_UNDERPERF_PCT,
+            "irradiance_residual":    True,
+            "min_irradiance":         IRRADIANCE_MIN_FOR_RATIO,
+            "irradiance_bin_width":   ANOMALY_IRRADIANCE_BIN_WIDTH,
+            "irradiance_min_samples": ANOMALY_IRRADIANCE_MIN_SAMPLES,
+            "mad_k":                  ANOMALY_MAD_K,
+            "mad_scale":              ANOMALY_MAD_SCALE,
+            "min_rel_deviation":      ANOMALY_MIN_REL_DEVIATION,
+            "min_expected_kw":        ANOMALY_MIN_EXPECTED_KW,
+        },
     },
     "hydro": {
         "required_columns": [
@@ -391,13 +470,18 @@ SCHEMA_REGISTRY = {
             "col":  COL_HYDRO_FLOW,
             "bins": 12,
         },
+        "anomaly": {
+            "strategy":                  "power_curve_residual",
+            "curtailment_min_secondary": None,
+            "mad_k":                     ANOMALY_MAD_K,
+            "mad_scale":                 ANOMALY_MAD_SCALE,
+            "min_rel_deviation":         ANOMALY_MIN_REL_DEVIATION,
+            "min_expected_kw":           ANOMALY_MIN_EXPECTED_KW,
+            "rolling_window":            ANOMALY_ROLLING_WINDOW_DURATION,
+            "rolling_drop_pct":          ANOMALY_ROLLING_DROP_PCT,
+        },
     },
 }
-
-# ── Anomaly Detection ─────────────────────────────────────────────
-ANOMALY_STD_THRESHOLD    = 2.0   # std deviations from mean to flag
-ANOMALY_ROLLING_WINDOW   = 36    # intervals (36 × 10-min = 6 hours)
-ANOMALY_ROLLING_DROP_PCT = 0.20  # rolling mean drop % to flag
 
 # ── Power Curve Report Surface ────────────────────────────────
 # Shared name for the Excel sheet and HTML section presenting the

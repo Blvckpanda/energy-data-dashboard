@@ -60,8 +60,8 @@ the code disagree, the code wins and the docs get updated.
 ## Verification Before Finishing Any Change
 
 1. `.venv/Scripts/python.exe -m pytest -q` — all tests green
-   (135 as of the data-correctness pass; synthetic data only, no
-   dataset needed, zero warnings).
+   (154 as of PR 2 operational anomaly detection; synthetic data only,
+   no dataset needed, zero warnings).
 2. `.venv/Scripts/python.exe -m ruff check .` — clean.
 3. No invariant in `context/architecture.md` violated.
 4. Any decision made during the change is recorded in

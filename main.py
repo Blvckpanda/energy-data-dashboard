@@ -469,7 +469,7 @@ def _run_pipeline(
 
     # ── DETECT ────────────────────────────────────────────────────
     try:
-        results["anomalies"] = detect_fn(df, schema)
+        results["anomalies"] = detect_fn(df, schema, results=results)
     except SystemExit:
         raise
     except Exception as e:
