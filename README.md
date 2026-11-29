@@ -339,7 +339,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-173 tests cover schema validation (including registry integrity and Excel
+175 tests cover schema validation (including registry integrity and Excel
 sheet-title limits), strict date parsing, cleaning rules, solar AC/DC
 plausibility and explicit scaling, daily energy kWh conversion, IEC-centred
 power-curve binning, operations-grade anomaly detection (power-curve

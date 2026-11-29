@@ -63,7 +63,7 @@ the code disagree, the code wins and the docs get updated.
 ## Verification Before Finishing Any Change
 
 1. `.venv/Scripts/python.exe -m pytest -q` — all tests green
-   (173 as of PR 3 Python 3.11+ & pipeline facade; synthetic data only,
+   (175 as of PR 3 Python 3.11+ & pipeline facade; synthetic data only,
    no dataset needed, zero warnings).
 2. `.venv/Scripts/python.exe -m ruff check .` — clean.
 3. No invariant in `context/architecture.md` violated.

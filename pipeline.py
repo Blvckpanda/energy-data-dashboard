@@ -157,6 +157,7 @@ def validate_dc_scale(dc_scale: float, schema: str) -> None:
     cfg = validate_schema_name(schema)
     if (
         isinstance(dc_scale, bool)
+        or not isinstance(dc_scale, (int, float))
         or not math.isfinite(dc_scale)
         or dc_scale <= 0
     ):
@@ -288,7 +289,12 @@ def run_post_clean(
     validate_format(fmt)
 
     target_dir = Path(output_dir)
-    target_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        target_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise SystemExit(
+            f"Error: Could not create output directory '{target_dir}': {e}"
+        ) from e
     charts_dir = target_dir / "charts"
 
     normalised_ids: list[str] = (

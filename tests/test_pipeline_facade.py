@@ -404,3 +404,48 @@ def test_pipeline_wraps_unexpected_exception_as_plain_system_exit(
             log_path=tmp_path / "err.log",
         )
 
+
+def test_validate_dc_scale_non_numeric_raises_system_exit(solar_df, tmp_path):
+    """Non-numeric or non-finite dc_scale values raise plain SystemExit, not TypeError."""
+    bad_values: tuple[object, ...] = (
+        "0.1",
+        None,
+        True,
+        False,
+        float("nan"),
+        float("inf"),
+        0,
+        -0.5,
+    )
+    for bad in bad_values:
+        with pytest.raises(SystemExit, match="finite positive number"):
+            pipeline.validate_dc_scale(bad, "solar")  # type: ignore[arg-type]
+
+    for bad in ("0.1", None):
+        with pytest.raises(SystemExit, match="finite positive number"):
+            pipeline.run_from_frames(
+                solar_df,
+                schema="solar",
+                output_dir=tmp_path / "out",
+                dc_scale=bad,  # type: ignore[arg-type]
+            )
+
+
+def test_run_post_clean_file_output_dir_raises_system_exit(tmp_path):
+    """Passing an existing regular file as output_dir raises plain SystemExit."""
+    file_as_dir = tmp_path / "existing_file.txt"
+    file_as_dir.write_text("occupied", encoding="utf-8")
+
+    with pytest.raises(
+        SystemExit, match="Could not create output directory"
+    ) as exc_info:
+        pipeline.run_post_clean(
+            pd.DataFrame(),
+            "run-1",
+            schema="wind",
+            output_dir=file_as_dir,
+            fmt="html",
+        )
+    assert isinstance(exc_info.value.__cause__, OSError)
+
+
