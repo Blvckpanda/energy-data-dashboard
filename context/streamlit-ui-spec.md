@@ -1,7 +1,7 @@
-# Streamlit UI Spec (pre-implementation)
+# Streamlit UI Spec
 
-Status: proposed, not implemented.
-Date: 2026-11-07.
+Status: implemented (PR 4 `feat/streamlit-ui`; manual Community Cloud deployment pending).
+Date: 2026-11-29 (originally proposed 2026-11-07).
 
 This is the spec for the confirmed next unit: a thin Streamlit UI in
 this repository, layered over the existing pipeline. It is not code.
@@ -95,8 +95,11 @@ until one file becomes unwieldy.
   enabled only when `data/turbine.csv` exists, output format picker
   (Excel / HTML / both), Run button.
 - **Main area**, after a run: KPI cards from the shared headline
-  statistics builder, narrative paragraph, then tabs: Anomalies,
-  Data Quality, Power Curve (wind only, hidden when absent), Charts.
+  statistics builder, narrative paragraph, then tabs: Overview,
+  Anomalies, Data Quality, Power Curve (shown only when `"power_curve"`
+  is in `results`), Plant Summary (shown only when `"plant_summary"`
+  is in `results`, with daily roll-up above
+  `HTML_PLANT_SUMMARY_MAX_INTERVAL_ROWS`), and Charts.
 - **Downloads**: `st.download_button` for the generated `.xlsx` and
   `.html` files.
 - **State**: the parsed upload is cached with `st.cache_data` keyed on
@@ -138,14 +141,17 @@ limits and behaviour as of 2026-11-07:
 Deployment is a human step: create the app from the repository, set
 `ui/app.py` as the entrypoint, Python 3.12, and note the sleep caveat
 in the README. The memory profile of a full wind run (50,530 rows,
-four PNGs) fits the 2.7 GB ceiling; the spec requires an actual local
-memory measurement before deploying, recorded in the PR.
+four PNGs) fits the 2.7 GB ceiling; local Windows
+`K32GetProcessMemoryInfo` measurement recorded **319.8 MB peak RSS**
+(`pipeline.run_from_paths`, `548.6 MB` commit) and **346.1 MB peak RSS**
+(`AppTest.from_file("ui/app.py")`, `575.6 MB` commit, `168.1 MB`
+post-GC RSS).
 
 ## Deliverables, in order
 
 1. Python floor change (3.11+), CI matrix 3.11/3.12, Docker 3.12 — **done (PR 3)**.
 2. Pipeline facade extraction (`pipeline.py`), no CLI behaviour change — **done (PR 3)**.
-3. UI implementation, UI requirements file, CI UI job, README section.
+3. UI implementation (`ui/app.py`, `ui/__init__.py`), `requirements-ui.txt`, `tests/test_ui_app.py`, CI `ui` job, peak RAM verification, README & context sync — **done (PR 4)**.
 4. Community Cloud deployment, human step, link added to README.
 
 ## Acceptance criteria
