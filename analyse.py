@@ -18,13 +18,18 @@ and export.py.
 """
 
 import math
+from collections.abc import Callable
 
 import pandas as pd
 
 import config
 
 
-def analyse(df: pd.DataFrame, schema: str) -> dict[str, pd.DataFrame]:
+def analyse(
+    df: pd.DataFrame,
+    schema: str,
+    log: Callable[[str], None] | None = None,
+) -> dict[str, pd.DataFrame]:
     """
     Run all analytical computations on a clean SCADA DataFrame.
 
@@ -35,6 +40,8 @@ def analyse(df: pd.DataFrame, schema: str) -> dict[str, pd.DataFrame]:
         schema (str): a schema name from config.SCHEMA_REGISTRY —
                       selects column config from
                       config.SCHEMA_REGISTRY
+        log (Callable[[str], None] | None): optional message sink for
+            stage notices. Defaults to print when None.
 
     Returns:
         dict[str, pd.DataFrame]: named results with keys:
@@ -64,7 +71,7 @@ def analyse(df: pd.DataFrame, schema: str) -> dict[str, pd.DataFrame]:
     cfg = config.SCHEMA_REGISTRY[schema]
     results = {
         "stats":        _compute_stats(df, cfg),
-        "efficiency":   _compute_efficiency(df, cfg),
+        "efficiency":   _compute_efficiency(df, cfg, log=log),
         "monthly":      _compute_monthly(df, cfg),
         "daily":        _compute_daily(df, cfg),
         "daily_mean":   _compute_daily_mean(df, cfg),
@@ -73,14 +80,14 @@ def analyse(df: pd.DataFrame, schema: str) -> dict[str, pd.DataFrame]:
     # Registry-driven: a schema opts into the measured power curve by
     # declaring a bin width — no schema-name branch here.
     if "power_curve_bin_width" in cfg:
-        results["power_curve"] = _compute_power_curve(df, cfg)
+        results["power_curve"] = _compute_power_curve(df, cfg, log=log)
     # Plant-level aggregation is opt-in for multi-asset schemas. The
     # capacity-normalized ratio is computed only when a documented
     # nameplate is present; otherwise no standard-based claim exists.
     if "plant_col" in cfg:
-        results["plant_summary"] = _compute_plant_summary(df, cfg)
+        results["plant_summary"] = _compute_plant_summary(df, cfg, log=log)
         performance_ratio = _compute_performance_ratio(
-            results["plant_summary"], cfg
+            results["plant_summary"], cfg, log=log
         )
         if performance_ratio is not None:
             results["performance_ratio"] = performance_ratio
@@ -106,43 +113,28 @@ def efficiency_columns(cfg: dict) -> list[str]:
     """
     Return the efficiency DataFrame's column order for a schema.
 
-    Single owner of that order: _compute_efficiency selects these
-    columns, and export._efficiency_headers derives the Efficiency
-    Analysis sheet's header row from the same list — so the sheet can
-    never drift out of step with the analysis. The registry key order
-    is the contract: datetime, optional plant and asset identifiers,
-    primary output, secondary metric, reference, then the ratio.
-
-    Identifiers are included only for schemas that declare plant_col
-    and asset_id_col (solar_weather), so its per-inverter metrics stay
-    attributable. Deduplication preserves order (handles solar, where
-    secondary_col == reference_col: five selections collapse to four
-    columns).
+    Delegates to config.efficiency_columns(cfg), the canonical shared
+    registry-contract helper used by both analyse.py and export.py
+    without lateral imports. Kept here to preserve the existing
+    public contract for direct callers and tests.
 
     Parameters:
         cfg (dict): schema config from config.SCHEMA_REGISTRY
 
     Returns:
         list[str]: unique column names in report order
+
+    Assumptions:
+        - cfg contains the required keys defined by config.efficiency_columns
     """
-    select_cols = [cfg["datetime_col"]]
-    for optional_col in ("plant_col", "asset_id_col"):
-        if optional_col in cfg:
-            select_cols.append(cfg[optional_col])
-    select_cols += [
-        cfg["primary_power_col"], cfg["secondary_col"],
-        cfg["reference_col"], cfg["ratio_name"],
-    ]
-    seen: set[str] = set()
-    unique_cols: list[str] = []
-    for col in select_cols:
-        if col not in seen:
-            seen.add(col)
-            unique_cols.append(col)
-    return unique_cols
+    return config.efficiency_columns(cfg)
 
 
-def _compute_efficiency(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
+def _compute_efficiency(
+    df: pd.DataFrame,
+    cfg: dict,
+    log: Callable[[str], None] | None = None,
+) -> pd.DataFrame:
     """
     Compute per-row efficiency or conversion ratio.
 
@@ -155,11 +147,14 @@ def _compute_efficiency(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     Parameters:
         df (pd.DataFrame): clean SCADA DataFrame
         cfg (dict): schema config from config.SCHEMA_REGISTRY
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
 
     Returns:
         pd.DataFrame: operational rows only, with an additional
                       ratio column named per cfg['ratio_name'].
     """
+    emit = print if log is None else log
     total_rows = len(df)
 
     operational = df[
@@ -168,7 +163,7 @@ def _compute_efficiency(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     ].copy()
 
     excluded = total_rows - len(operational)
-    print(
+    emit(
         f"[ANALYSE] {excluded:,} rows excluded from {cfg['ratio_name']} "
         f"(zero reference or non-positive output)"
     )
@@ -178,10 +173,14 @@ def _compute_efficiency(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         operational[cfg["reference_col"]]
     )
 
-    return operational[efficiency_columns(cfg)]
+    return operational[config.efficiency_columns(cfg)]
 
 
-def _compute_power_curve(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
+def _compute_power_curve(
+    df: pd.DataFrame,
+    cfg: dict,
+    log: Callable[[str], None] | None = None,
+) -> pd.DataFrame:
     """
     Build the measured power curve on IEC 61400-12-1-style bins.
 
@@ -203,6 +202,8 @@ def _compute_power_curve(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         df (pd.DataFrame): clean SCADA DataFrame
         cfg (dict): schema config; needs power_curve_bin_width and
                     power_curve_min_samples
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
 
     Returns:
         pd.DataFrame: one row per non-empty bin, indexed by the
@@ -210,6 +211,7 @@ def _compute_power_curve(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
                       mean_secondary, mean_primary, mean_reference,
                       count (int64), sufficient (bool)
     """
+    emit = print if log is None else log
     bin_width = cfg["power_curve_bin_width"]
     min_samples = cfg["power_curve_min_samples"]
     secondary = cfg["secondary_col"]
@@ -222,7 +224,7 @@ def _compute_power_curve(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     ]
 
     if operational.empty:
-        print("[ANALYSE] Measured power curve: no operational rows to bin")
+        emit("[ANALYSE] Measured power curve: no operational rows to bin")
         return pd.DataFrame(
             columns=["mean_secondary", "mean_primary",
                      "mean_reference", "count", "sufficient"],
@@ -247,7 +249,7 @@ def _compute_power_curve(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     curve["sufficient"] = curve["count"] >= min_samples
 
     sufficient = int(curve["sufficient"].sum())
-    print(
+    emit(
         f"[ANALYSE] Measured power curve: {len(curve)} bins of "
         f"{bin_width:g} {cfg['secondary_label'].split()[-1]}; "
         f"{sufficient} meet the data-sufficiency minimum "
@@ -256,7 +258,11 @@ def _compute_power_curve(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     return curve
 
 
-def _compute_plant_summary(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
+def _compute_plant_summary(
+    df: pd.DataFrame,
+    cfg: dict,
+    log: Callable[[str], None] | None = None,
+) -> pd.DataFrame:
     """
     Aggregate inverter rows to one row per plant interval.
 
@@ -271,12 +277,15 @@ def _compute_plant_summary(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         df (pd.DataFrame): clean, joined DataFrame
         cfg (dict): schema config; needs plant_col, asset_id_col,
                     primary_power_col, secondary_col, reference_col
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
 
     Returns:
         pd.DataFrame: plant, timestamp, summed power columns, mean
                       reference, inverter_count, and the ratio column
                       (NaN where the threshold excludes the interval)
     """
+    emit = print if log is None else log
     plant_col = cfg["plant_col"]
     datetime_col = cfg["datetime_col"]
     primary = cfg["primary_power_col"]
@@ -309,12 +318,12 @@ def _compute_plant_summary(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         int(plant["inverter_count"].mode().iloc[0]) if len(plant) else 0
     )
     below_modal = int((plant["inverter_count"] < modal_inverters).sum())
-    print(
+    emit(
         f"[ANALYSE] Plant summary: {len(plant):,} plant intervals across "
         f"{plant[plant_col].nunique():,} plant(s); {below_modal:,} with "
         f"fewer than the modal {modal_inverters} inverters"
     )
-    print(
+    emit(
         f"[ANALYSE] {int((~usable).sum()):,} plant intervals excluded "
         f"from {cfg['ratio_name']} (irradiance threshold or "
         "non-positive output)"
@@ -324,7 +333,9 @@ def _compute_plant_summary(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
 
 
 def _compute_performance_ratio(
-    plant_summary: pd.DataFrame, cfg: dict
+    plant_summary: pd.DataFrame,
+    cfg: dict,
+    log: Callable[[str], None] | None = None,
 ) -> pd.DataFrame | None:
     """
     Compute the capacity-normalized performance ratio when a nameplate
@@ -340,12 +351,15 @@ def _compute_performance_ratio(
     Parameters:
         plant_summary (pd.DataFrame): result of _compute_plant_summary
         cfg (dict): schema config; nameplate_kw may be None
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
 
     Returns:
         pd.DataFrame | None: plant, timestamp, nameplate_kw and
             performance_ratio, or None when no documented nameplate
             is configured
     """
+    emit = print if log is None else log
     nameplate = cfg.get("nameplate_kw")
     if (
         isinstance(nameplate, bool) or
@@ -370,7 +384,7 @@ def _compute_performance_ratio(
         (float(nameplate) * plant_summary[reference] / 1000.0)
     ).where(usable)
 
-    print(
+    emit(
         f"[ANALYSE] Performance ratio enabled with documented nameplate "
         f"{float(nameplate):,.1f} kW"
     )

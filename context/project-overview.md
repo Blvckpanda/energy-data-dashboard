@@ -37,8 +37,8 @@ full run lineage.
 5. Keep every schema-specific behaviour registry-driven — proven by
    the third schema (hydro) requiring zero pipeline-module changes.
 6. Serve as a portfolio artefact and practical operations tool with a
-   green CI gate (ruff lint + 154-test pytest suite across Python
-   3.10/3.11) and a reproducible Docker run.
+   green CI gate (ruff lint + 175-test pytest suite across Python
+   3.11/3.12) and a reproducible Docker run (`python:3.12-slim`).
 
 ## Core User Flow
 
@@ -152,8 +152,9 @@ and a distribution spec (`bins` or `group_mean`).
   `--format excel|html|both`.
 - Docker: single reproducible container, host volumes for
   data/output/logs.
-- CI: ruff lint job gating a pytest matrix on Python 3.10/3.11, plus a
-  scoped demo-freshness workflow.
+- CI: ruff lint job gating a pytest matrix on Python 3.11/3.12, plus a
+  scoped demo-freshness workflow (Python 3.10 reached EOL in October 2026
+  and is no longer supported).
 
 ## Scope
 
@@ -164,8 +165,9 @@ and a distribution spec (`bins` or `group_mean`).
 - Anomaly detection with report sheets
 - Matplotlib/Seaborn chart generation (four charts per run)
 - Excel + self-contained HTML export
-- pytest suite (154 tests, fully synthetic data) with ruff gate in CI
-- Docker packaging; `context/` reference documents
+- Programmatic orchestration facade (`pipeline.py`) and thin CLI wrapper (`main.py`)
+- pytest suite (175 tests, fully synthetic data) with ruff gate in CI
+- Docker packaging (`python:3.12-slim`); `context/` reference documents
 
 ### Out of Scope
 - Live data feeds, API integrations, or database connectors
@@ -178,8 +180,7 @@ and a distribution spec (`bins` or `group_mean`).
   post-Streamlit UI so this repo stays lean and focused on ETL + reporting)
 
 ### Planned Inside the Scope
-- Python 3.11+ floor + full-chain `pipeline.py` facade (PR 3)
-- Thin Streamlit 1.67 web UI in this repo (`ui/app.py`, PR 4)
+- Thin Streamlit 1.67+ web UI in this repo (`ui/app.py`, PR 4)
 
 ### Planned Outside the Scope (Separate Companion Repo)
 - Wind/solar power forecasting benchmark consuming this pipeline's

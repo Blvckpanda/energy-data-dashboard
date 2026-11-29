@@ -13,6 +13,7 @@ readings onto each inverter row by (PLANT_ID, DATE_TIME). It rejects
 malformed input with a plain-English error instead of dropping rows.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pandas as pd
@@ -94,19 +95,22 @@ def load_solar_weather(
     generation_path: Path,
     weather_path: Path,
     schema: str = "solar_weather",
+    log: Callable[[str], None] | None = None,
 ) -> pd.DataFrame:
     """
     Load, validate and join a generation file and a weather file.
 
     Convenience wrapper around load_csv(), validate_schema() and
     merge_solar_weather() for callers that hold paths rather than
-    DataFrames. main.run_single() loads and prints each file
+    DataFrames. pipeline.run_from_paths() loads and logs each file
     separately, so it uses the lower-level functions directly.
 
     Parameters:
         generation_path (Path): inverter-level generation CSV
         weather_path (Path): plant-level weather sensor CSV
         schema (str): schema name; defaults to solar_weather
+        log (Callable[[str], None] | None): optional message sink for
+            merge notices. Defaults to print when None.
 
     Returns:
         pd.DataFrame: per-inverter rows with plant weather joined on
@@ -116,13 +120,14 @@ def load_solar_weather(
     weather_df = load_csv(weather_path)
     validate_schema(generation_df, schema)
     validate_schema(weather_df, schema, role="weather")
-    return merge_solar_weather(generation_df, weather_df, schema)
+    return merge_solar_weather(generation_df, weather_df, schema, log=log)
 
 
 def merge_solar_weather(
     generation_df: pd.DataFrame,
     weather_df: pd.DataFrame,
     schema: str = "solar_weather",
+    log: Callable[[str], None] | None = None,
 ) -> pd.DataFrame:
     """
     Join plant-level weather readings onto inverter-level generation.
@@ -138,19 +143,22 @@ def merge_solar_weather(
       - plants present in only one file raise
       - duplicate generation keys raise (summing them would inflate AC)
       - multiple weather rows for one plant interval are averaged
-      - partial weather coverage is printed; affected rows keep NaN
+      - partial weather coverage is emitted; affected rows keep NaN
         irradiance and are excluded from the ratio, never filled
 
     Parameters:
         generation_df (pd.DataFrame): raw generation CSV contents
         weather_df (pd.DataFrame): raw weather CSV contents
         schema (str): schema name; must declare weather_required_columns
+        log (Callable[[str], None] | None): optional message sink for
+            [MERGE] notices. Defaults to print when None.
 
     Returns:
         pd.DataFrame: one row per inverter per interval, with the
                       weather measure columns appended and the
                       datetime column parsed to datetime64
     """
+    emit = print if log is None else log
     cfg = config.SCHEMA_REGISTRY[schema]
     if "weather_required_columns" not in cfg:
         raise SystemExit(
@@ -165,8 +173,8 @@ def merge_solar_weather(
     source_col = cfg["asset_id_col"]
     measure_cols = cfg["weather_measure_columns"]
 
-    generation = _parse_timestamps(generation_df, cfg, "generation")
-    weather = _parse_timestamps(weather_df, cfg, "weather")
+    generation = _parse_timestamps(generation_df, cfg, "generation", log=emit)
+    weather = _parse_timestamps(weather_df, cfg, "weather", log=emit)
 
     generation[plant_col] = generation[plant_col].astype(str).str.strip()
     weather[plant_col] = weather[plant_col].astype(str).str.strip()
@@ -178,8 +186,8 @@ def merge_solar_weather(
             "every row must name its plant."
         )
 
-    generation = _drop_exact_duplicates(generation, "generation")
-    weather = _drop_exact_duplicates(weather, "weather")
+    generation = _drop_exact_duplicates(generation, "generation", log=emit)
+    weather = _drop_exact_duplicates(weather, "weather", log=emit)
 
     duplicate_keys = generation.duplicated(
         [plant_col, source_col, datetime_col], keep=False
@@ -197,12 +205,12 @@ def merge_solar_weather(
         )
 
     _validate_plants(generation, weather, plant_col)
-    weather = _coerce_weather_measures(weather, measure_cols)
-    weather = _convert_irradiance_units(weather, cfg)
-    weather = _handle_negative_irradiance(weather, cfg)
-    weather = _aggregate_weather(weather, cfg)
+    weather = _coerce_weather_measures(weather, measure_cols, log=emit)
+    weather = _convert_irradiance_units(weather, cfg, log=emit)
+    weather = _handle_negative_irradiance(weather, cfg, log=emit)
+    weather = _aggregate_weather(weather, cfg, log=emit)
 
-    _report_unmatched_weather(generation, weather, cfg)
+    _report_unmatched_weather(generation, weather, cfg, log=emit)
 
     merged = generation.merge(
         weather,
@@ -214,7 +222,7 @@ def merge_solar_weather(
 
     missing_irradiance = merged[cfg["reference_col"]].isna()
     if missing_irradiance.any():
-        print(
+        emit(
             f"[MERGE] {int(missing_irradiance.sum()):,} generation rows "
             "have no concurrent irradiance reading; they are kept but "
             "excluded from the normalized output"
@@ -232,7 +240,7 @@ def merge_solar_weather(
             "dropped silently."
         )
 
-    _report_interval_gaps(generation, cfg)
+    _report_interval_gaps(generation, cfg, log=emit)
 
     return merged.sort_values(
         [plant_col, datetime_col, source_col]
@@ -240,7 +248,10 @@ def merge_solar_weather(
 
 
 def _parse_timestamps(
-    df: pd.DataFrame, cfg: dict, role: str
+    df: pd.DataFrame,
+    cfg: dict,
+    role: str,
+    log: Callable[[str], None] | None = None,
 ) -> pd.DataFrame:
     """
     Parse one input file's timestamps, rejecting every bad row.
@@ -250,7 +261,18 @@ def _parse_timestamps(
     ISO. Each file must parse completely under one known format; a
     file that mixes layouts, or uses an unknown one, raises instead of
     being coerced row by row.
+
+    Parameters:
+        df (pd.DataFrame): raw generation or weather DataFrame
+        cfg (dict): schema config from config.SCHEMA_REGISTRY
+        role (str): 'generation' or 'weather'
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
+
+    Returns:
+        pd.DataFrame: copy of df with datetime_col parsed to datetime64
     """
+    emit = print if log is None else log
     datetime_col = cfg["datetime_col"]
     formats = [cfg["date_format"]] + list(
         cfg.get("alternate_date_formats", [])
@@ -276,7 +298,7 @@ def _parse_timestamps(
         )
 
     if used_format != cfg["date_format"]:
-        print(
+        emit(
             f"[MERGE] {role} timestamps parsed with alternate format "
             f"'{used_format}'"
         )
@@ -286,12 +308,28 @@ def _parse_timestamps(
     return parsed_df
 
 
-def _drop_exact_duplicates(df: pd.DataFrame, role: str) -> pd.DataFrame:
-    """Drop fully identical rows, reporting the count."""
+def _drop_exact_duplicates(
+    df: pd.DataFrame,
+    role: str,
+    log: Callable[[str], None] | None = None,
+) -> pd.DataFrame:
+    """
+    Drop fully identical rows, reporting the count.
+
+    Parameters:
+        df (pd.DataFrame): DataFrame to deduplicate
+        role (str): 'generation' or 'weather'
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
+
+    Returns:
+        pd.DataFrame: DataFrame without exact duplicate rows
+    """
+    emit = print if log is None else log
     duplicate = df.duplicated()
     if not duplicate.any():
         return df
-    print(
+    emit(
         f"[MERGE] Dropped {int(duplicate.sum()):,} fully duplicate "
         f"{role} row(s)"
     )
@@ -324,16 +362,30 @@ def _validate_plants(
 
 
 def _coerce_weather_measures(
-    weather: pd.DataFrame, measure_cols: list[str]
+    weather: pd.DataFrame,
+    measure_cols: list[str],
+    log: Callable[[str], None] | None = None,
 ) -> pd.DataFrame:
-    """Coerce weather measurements to numeric, reporting bad values."""
+    """
+    Coerce weather measurements to numeric, reporting bad values.
+
+    Parameters:
+        weather (pd.DataFrame): weather DataFrame
+        measure_cols (list[str]): weather measurement column names
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
+
+    Returns:
+        pd.DataFrame: copy of weather with numeric measurement columns
+    """
+    emit = print if log is None else log
     weather = weather.copy()
     for col in measure_cols:
         before = int(weather[col].isna().sum())
         weather[col] = pd.to_numeric(weather[col], errors="coerce")
         newly_missing = int(weather[col].isna().sum()) - before
         if newly_missing > 0:
-            print(
+            emit(
                 f"[MERGE] {newly_missing:,} non-numeric weather value(s) "
                 f"in {col} set to missing and excluded from the metric"
             )
@@ -341,7 +393,9 @@ def _coerce_weather_measures(
 
 
 def _convert_irradiance_units(
-    weather: pd.DataFrame, cfg: dict
+    weather: pd.DataFrame,
+    cfg: dict,
+    log: Callable[[str], None] | None = None,
 ) -> pd.DataFrame:
     """
     Convert recorded irradiance to W/m2 using the registry's scale.
@@ -349,8 +403,18 @@ def _convert_irradiance_units(
     The Kaggle sensor files record values between 0 and about 1.22,
     which is kW/m2. Without this conversion the 50 W/m2 threshold
     would reject every daylight row. The scale is explicit in the
-    registry and printed, never inferred from the data at runtime.
+    registry and emitted, never inferred from the data at runtime.
+
+    Parameters:
+        weather (pd.DataFrame): weather DataFrame
+        cfg (dict): schema config from config.SCHEMA_REGISTRY
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
+
+    Returns:
+        pd.DataFrame: weather DataFrame with irradiance converted to W/m2
     """
+    emit = print if log is None else log
     scale = float(cfg.get("irradiance_scale_to_wm2", 1.0))
     if scale == 1.0:
         return weather
@@ -358,7 +422,7 @@ def _convert_irradiance_units(
     irradiation_col = cfg["reference_col"]
     converted = weather.copy()
     converted[irradiation_col] = converted[irradiation_col] * scale
-    print(
+    emit(
         f"[MERGE] Irradiance converted to W/m2 with x{scale:g} "
         "(source records kW/m2)"
     )
@@ -366,9 +430,23 @@ def _convert_irradiance_units(
 
 
 def _handle_negative_irradiance(
-    weather: pd.DataFrame, cfg: dict
+    weather: pd.DataFrame,
+    cfg: dict,
+    log: Callable[[str], None] | None = None,
 ) -> pd.DataFrame:
-    """Treat negative irradiance as invalid rather than physical."""
+    """
+    Treat negative irradiance as invalid rather than physical.
+
+    Parameters:
+        weather (pd.DataFrame): weather DataFrame
+        cfg (dict): schema config from config.SCHEMA_REGISTRY
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
+
+    Returns:
+        pd.DataFrame: weather DataFrame with negative irradiance set to NaN
+    """
+    emit = print if log is None else log
     irradiation_col = cfg["reference_col"]
     negative = weather[irradiation_col] < 0
     if not negative.any():
@@ -376,15 +454,31 @@ def _handle_negative_irradiance(
 
     weather = weather.copy()
     weather.loc[negative, irradiation_col] = float("nan")
-    print(
+    emit(
         f"[MERGE] {int(negative.sum()):,} negative irradiance "
         "reading(s) set to missing and excluded from the metric"
     )
     return weather
 
 
-def _aggregate_weather(weather: pd.DataFrame, cfg: dict) -> pd.DataFrame:
-    """Reduce weather to one row per plant interval for a safe join."""
+def _aggregate_weather(
+    weather: pd.DataFrame,
+    cfg: dict,
+    log: Callable[[str], None] | None = None,
+) -> pd.DataFrame:
+    """
+    Reduce weather to one row per plant interval for a safe join.
+
+    Parameters:
+        weather (pd.DataFrame): weather DataFrame
+        cfg (dict): schema config from config.SCHEMA_REGISTRY
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
+
+    Returns:
+        pd.DataFrame: aggregated weather DataFrame (one row per plant interval)
+    """
+    emit = print if log is None else log
     plant_col = cfg["plant_col"]
     datetime_col = cfg["datetime_col"]
     measure_cols = cfg["weather_measure_columns"]
@@ -396,7 +490,7 @@ def _aggregate_weather(weather: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         intervals = weather.loc[
             multiple_sensors, [plant_col, datetime_col]
         ].drop_duplicates()
-        print(
+        emit(
             f"[MERGE] {len(intervals):,} plant interval(s) carry more "
             "than one weather sensor row; their readings are averaged"
         )
@@ -407,9 +501,25 @@ def _aggregate_weather(weather: pd.DataFrame, cfg: dict) -> pd.DataFrame:
 
 
 def _report_unmatched_weather(
-    generation: pd.DataFrame, weather: pd.DataFrame, cfg: dict
+    generation: pd.DataFrame,
+    weather: pd.DataFrame,
+    cfg: dict,
+    log: Callable[[str], None] | None = None,
 ) -> None:
-    """Report weather intervals that no generation row reaches."""
+    """
+    Report weather intervals that no generation row reaches.
+
+    Parameters:
+        generation (pd.DataFrame): generation DataFrame
+        weather (pd.DataFrame): aggregated weather DataFrame
+        cfg (dict): schema config from config.SCHEMA_REGISTRY
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
+
+    Returns:
+        None
+    """
+    emit = print if log is None else log
     plant_col = cfg["plant_col"]
     datetime_col = cfg["datetime_col"]
     generation_keys = generation[[plant_col, datetime_col]].drop_duplicates()
@@ -421,14 +531,30 @@ def _report_unmatched_weather(
     )
     count = int((unmatched["_merge"] == "left_only").sum())
     if count > 0:
-        print(
+        emit(
             f"[MERGE] {count:,} weather interval(s) have no generation "
             "row and do not enter the report"
         )
 
 
-def _report_interval_gaps(generation: pd.DataFrame, cfg: dict) -> None:
-    """Print gaps longer than the schema's interval; never fill them."""
+def _report_interval_gaps(
+    generation: pd.DataFrame,
+    cfg: dict,
+    log: Callable[[str], None] | None = None,
+) -> None:
+    """
+    Emit gaps longer than the schema's interval; never fill them.
+
+    Parameters:
+        generation (pd.DataFrame): generation DataFrame
+        cfg (dict): schema config from config.SCHEMA_REGISTRY
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
+
+    Returns:
+        None
+    """
+    emit = print if log is None else log
     plant_col = cfg["plant_col"]
     datetime_col = cfg["datetime_col"]
     expected = pd.Timedelta(minutes=cfg["interval_minutes"])
@@ -438,7 +564,7 @@ def _report_interval_gaps(generation: pd.DataFrame, cfg: dict) -> None:
         gaps = times.diff().dropna()
         gap_count = int((gaps > expected).sum())
         if gap_count > 0:
-            print(
+            emit(
                 f"[MERGE] Plant {plant_id}: {gap_count:,} gap(s) longer "
                 f"than {cfg['interval_minutes']} minutes reported, not filled"
             )

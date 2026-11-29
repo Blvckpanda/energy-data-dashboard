@@ -53,30 +53,29 @@ Alternatives considered and rejected:
 Consequence to state in the README: Python 3.10 users lose support.
 Nothing in the codebase requires 3.10.
 
-## Prerequisite unit: the pipeline facade
+## Prerequisite unit: the pipeline facade (Implemented in PR 3)
 
-Today `main._run_pipeline(df, run_id, output_dir, schema, fmt)` prints
-progress, writes reports and returns `None`. The UI cannot read those
+Previously `main._run_pipeline(df, run_id, output_dir, schema, fmt)` printed
+progress, wrote reports and returned `None`. The UI cannot read those
 values, and importing `main` to trigger prints is wrong for a web app.
 
-Extract a facade module, `pipeline.py`, with one pure-ish entry point:
+`pipeline.py` now provides the shared full-chain orchestration facade
+(`LOAD → MERGE → CLEAN → ANALYSE → DETECT → VISUALISE → EXPORT`) with:
 
-```python
-def run(df, schema, output_dir, run_id=None, fmt="both"):
-    """Run ANALYSE -> DETECT -> VISUALISE -> EXPORT.
+- `PipelineResult` dataclass (`clean_df`, `results`, `chart_paths`,
+  `report_paths`, `run_ids`, `messages`);
+- `run_from_frames(...)`, `run_from_paths(...)`, `run_post_clean(...)`,
+  and `run_batch(...)`, with per-session `log_path` threading and
+  optional `log: Callable[[str], None] | None = None` callbacks across
+  `ingest.py`, `clean.py`, `analyse.py`, and `detect.py` (silent by
+  default when `log=None`, collecting all messages into
+  `PipelineResult.messages`).
 
-    Returns a dict with results, chart_paths, report_paths and
-    run_ids. Writes charts and reports under output_dir; performs
-    no printing.
-    """
-```
-
-`main._run_pipeline` becomes a thin wrapper that calls `pipeline.run`
-and prints the same summaries it does today. The CLI's observable
-behaviour must not change: same files, same order, same messages.
-
-This extraction ships as its own PR, with no Streamlit dependency, and
-is guarded by the existing end-to-end tests. The UI unit depends on it.
+`main.py` is now a thin CLI wrapper around `pipeline.py` passing
+`log=print` and printing DataFrame head previews, preserving identical
+CLI behaviour, files, order, and terminal messages. This extraction
+shipped in PR 3 (`feat/python-311-and-pipeline-facade`) with no Streamlit
+dependency.
 
 ## Decision 2: dependencies
 
@@ -144,8 +143,8 @@ memory measurement before deploying, recorded in the PR.
 
 ## Deliverables, in order
 
-1. Python floor change (3.11+), CI matrix 3.11/3.12, Docker 3.12.
-2. Pipeline facade extraction, no behaviour change.
+1. Python floor change (3.11+), CI matrix 3.11/3.12, Docker 3.12 — **done (PR 3)**.
+2. Pipeline facade extraction (`pipeline.py`), no CLI behaviour change — **done (PR 3)**.
 3. UI implementation, UI requirements file, CI UI job, README section.
 4. Community Cloud deployment, human step, link added to README.
 

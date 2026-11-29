@@ -1,6 +1,6 @@
 # Energy Operations Data Dashboard
 
-![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=flat-square&logo=python&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Pandas](https://img.shields.io/badge/Pandas-2.x-150458?style=flat-square&logo=pandas&logoColor=white)
 ![Matplotlib](https://img.shields.io/badge/Matplotlib-3.x-11557C?style=flat-square)
 ![openpyxl](https://img.shields.io/badge/openpyxl-3.x-217346?style=flat-square)
@@ -37,7 +37,7 @@ The script runs the CLI in a temporary folder with an isolated quality log, copi
 
 | Layer        | Technology            | Role                                          |
 | ------------ | ---------------------- | --------------------------------------------- |
-| Language     | Python 3.10+           | Runtime, orchestration, all pipeline logic    |
+| Language     | Python 3.11+           | Runtime, orchestration, all pipeline logic    |
 | Data         | Pandas 2.x              | Loading, cleaning, grouping, aggregation      |
 | Charting     | Matplotlib + Seaborn   | Figure generation and `.png` export           |
 | Excel export | openpyxl 3.x            | Workbook assembly, sheet writing, image embed |
@@ -56,7 +56,9 @@ git clone https://github.com/Blvckpanda/energy-data-dashboard.git
 cd energy-data-dashboard
 ```
 
-**2. Create and activate a virtual environment**
+**2. Create and activate a virtual environment (Python 3.11+)**
+
+> **Note:** Python 3.11 or newer is required (tested on Python 3.11 and 3.12 in CI, and Python 3.12 in Docker). Python 3.10 reached end of life in October 2026 and is no longer supported.
 
 ```bash
 # Using venv
@@ -292,8 +294,8 @@ labels, analysis interval, scatter reference, and distribution
 method apply for the active `--schema`. Adding a schema (hydro was
 third) costs one registry entry with no pipeline module changes. Each
 module owns exactly one responsibility and is independently
-importable. `main.py` is the only file that imports from all other
-modules.
+importable. `pipeline.py` is the shared orchestration facade (used by
+`main.py` for the CLI and reusable by programmatic/UI callers).
 
 ```
 CSV file(s)
@@ -337,14 +339,15 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-154 tests cover schema validation (including registry integrity and Excel
+175 tests cover schema validation (including registry integrity and Excel
 sheet-title limits), strict date parsing, cleaning rules, solar AC/DC
 plausibility and explicit scaling, daily energy kWh conversion, IEC-centred
 power-curve binning, operations-grade anomaly detection (power-curve
 residuals, curtailment/downtime, 6h sustained drops, inverter peer &
 irradiance residuals), narrative construction, chart generation, HTML
-escaping and both report exporters, batch mode, and end-to-end runs for
-every registered schema (all on synthetic data, no dataset required).
+escaping and both report exporters, batch mode, pipeline facade / import
+hygiene, and end-to-end runs for every registered schema (all on synthetic
+data, no dataset required).
 
 ## Linting
 
@@ -364,7 +367,8 @@ the same command runs locally. The one exemption (E402 in
 ```
 energy-data-dashboard/
 │
-├── main.py               # CLI entry point and pipeline orchestrator
+├── main.py               # Thin CLI entry point delegating to pipeline.py
+├── pipeline.py           # Shared full-chain pipeline orchestration facade
 ├── ingest.py             # CSV loading and schema validation
 ├── clean.py              # Data cleaning and quality logging
 ├── analyse.py            # Statistics, aggregations, efficiency

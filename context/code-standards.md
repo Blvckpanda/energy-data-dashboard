@@ -20,12 +20,13 @@
 
 ## Python
 
-- Target Python 3.10+. Use type hints on all function signatures.
+- Target Python 3.11+ (Python 3.10 reached end of life in October 2026
+  and is no longer supported). Use type hints on all function signatures.
 - Avoid bare `except`. Catch specific exception types and re-raise
   with a plain-English message at the module boundary.
-- Validate all external input (CSV content, CLI arguments) at the
-  system boundary — in `ingest.py` and `main.py` — before passing
-  data downstream.
+- Validate all external input (CSV content, CLI arguments, facade inputs)
+  at the system boundary — in `ingest.py`, `pipeline.py`, and `main.py` —
+  before passing data downstream.
 - Do not use mutable default arguments. Do not use global state.
 - Do not modify DataFrames in place. Return new DataFrames or
   explicit `.copy()` where mutation is necessary.
@@ -93,8 +94,8 @@
 - Print the full output path on successful completion:
   `Report saved → output/report_2026-05-07.xlsx`
 - Never let a Python traceback reach the user. Catch at the
-  top level in `main.py` and print a plain-English message with
-  enough context to diagnose the problem.
+  pipeline/CLI boundary (`pipeline.py` / `main.py`) and surface a
+  plain-English message with enough context to diagnose the problem.
 
 ## Date Parsing
 
@@ -144,7 +145,8 @@
 
 ## File Organisation
 
-- `main.py` — Project root. Entry point and pipeline boundary.
+- `main.py` — Project root. Thin CLI entry point delegating to `pipeline.py`.
+- `pipeline.py` — Project root. Shared full-chain orchestration facade.
 - `ingest.py` — Project root. Load and validate.
 - `clean.py` — Project root. Clean and log.
 - `analyse.py` — Project root. Statistics and aggregations.
@@ -153,7 +155,7 @@
 - `export.py` — Project root. Excel assembly.
 - `html_export.py` — Project root. HTML report assembly.
 - `narrative.py` — Project root. Shared narrative builder.
-- `config.py` — Project root. All constants + SCHEMA_REGISTRY. No logic.
+- `config.py` — Project root. All constants, `SCHEMA_REGISTRY`, and pure registry-contract helpers (no I/O or runtime state).
 - `pyproject.toml` — Project root. ruff configuration.
 - `context/` — Living `.md` reference documents. Never modified
   by the pipeline.

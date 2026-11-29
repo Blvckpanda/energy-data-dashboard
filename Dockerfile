@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 WORKDIR /app
 
@@ -8,7 +8,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy pipeline source
-COPY main.py config.py ingest.py clean.py analyse.py detect.py \
+COPY main.py pipeline.py config.py ingest.py clean.py analyse.py detect.py \
      visualise.py export.py html_export.py narrative.py ./
 
 # Runtime directories — created here so volume mounts have

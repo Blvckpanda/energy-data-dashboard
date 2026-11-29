@@ -25,7 +25,6 @@ from openpyxl.drawing.image import Image as XLImage
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils.dataframe import dataframe_to_rows
 
-import analyse
 import config
 import narrative
 
@@ -36,7 +35,7 @@ def _efficiency_headers(cfg: dict) -> dict:
     the registry: display names for the efficiency DataFrame's own
     columns plus the ratio column.
 
-    The column order is not re-derived here — analyse.efficiency_columns
+    The column order is not re-derived here — config.efficiency_columns
     owns it, so this header map can never drift from the DataFrame the
     analysis actually produces.
 
@@ -49,7 +48,7 @@ def _efficiency_headers(cfg: dict) -> dict:
     return {
         col: (cfg["ratio_label"] if col == cfg["ratio_name"]
               else cfg["display_names"].get(col, col))
-        for col in analyse.efficiency_columns(cfg)
+        for col in config.efficiency_columns(cfg)
     }
 
 
@@ -75,7 +74,7 @@ def export(
             [power_trend.png, wind_scatter.png, monthly_bar.png,
              anomaly_timeline.png]
         run_ids (list[str]): run UUIDs from clean.clean(), normalised
-            to a list at the pipeline boundary (main._run_pipeline) —
+            to a list at the pipeline boundary (pipeline.py) —
             one for single-file runs, one per file for batch runs. The
             quality log is filtered to entries matching any of them.
         output_dir (Path): directory to write the report to

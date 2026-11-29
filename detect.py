@@ -21,6 +21,7 @@ No files are written. No side effects beyond the [DETECT] summary line.
 """
 
 import math
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
@@ -32,6 +33,7 @@ def detect(
     df: pd.DataFrame,
     schema: str,
     results: dict[str, pd.DataFrame] | None = None,
+    log: Callable[[str], None] | None = None,
 ) -> pd.DataFrame:
     """
     Flag operational anomalies in the cleaned SCADA DataFrame.
@@ -45,6 +47,8 @@ def detect(
         results (dict[str, pd.DataFrame] | None): optional dict from
             analyse.analyse(); used for 'power_curve' or 'plant_summary'
             when present
+        log (Callable[[str], None] | None): optional message sink for
+            the [DETECT] summary line. Defaults to print when None.
 
     Returns:
         pd.DataFrame: flagged anomalous rows with columns:
@@ -64,7 +68,7 @@ def detect(
 
     if work.empty:
         empty = pd.DataFrame(columns=out_cols)
-        _print_detect_summary(empty)
+        _print_detect_summary(empty, log=log)
         return empty
 
     strategy = anomaly_cfg["strategy"]
@@ -81,7 +85,7 @@ def detect(
         result = flagged.sort_values(cfg["datetime_col"]).reset_index(drop=True)
         result = result[out_cols]
 
-    _print_detect_summary(result)
+    _print_detect_summary(result, log=log)
     return result
 
 
@@ -673,13 +677,18 @@ def _detect_plant_irradiance_residuals(
     return pd.concat(flagged_parts, ignore_index=True)
 
 
-def _print_detect_summary(result: pd.DataFrame) -> None:
+def _print_detect_summary(
+    result: pd.DataFrame,
+    log: Callable[[str], None] | None = None,
+) -> None:
     """
-    Print a concise [DETECT] summary line with total flagged count,
+    Emit a concise [DETECT] summary line with total flagged count,
     estimated lost energy, and breakdown by plain-English fault label.
 
     Parameters:
         result (pd.DataFrame): output DataFrame from detect()
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
 
     Returns:
         None
@@ -687,8 +696,9 @@ def _print_detect_summary(result: pd.DataFrame) -> None:
     Assumptions:
         - result contains 'anomaly_type' and 'lost_energy_kwh' columns
     """
+    emit = print if log is None else log
     if result.empty:
-        print("[DETECT] 0 anomalies flagged (0.0 kWh estimated lost energy)")
+        emit("[DETECT] 0 anomalies flagged (0.0 kWh estimated lost energy)")
         return
 
     lost_kwh = float(result["lost_energy_kwh"].sum())
@@ -705,7 +715,7 @@ def _print_detect_summary(result: pd.DataFrame) -> None:
         f"{int(counts[k]):,} {config.ANOMALY_TYPE_LABELS.get(k, str(k))}"
         for k in ordered_keys
     )
-    print(
+    emit(
         f"[DETECT] {len(result):,} anomalies flagged "
         f"({lost_str} estimated lost energy: {breakdown})"
     )

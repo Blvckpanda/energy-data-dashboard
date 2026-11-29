@@ -46,11 +46,14 @@ the code disagree, the code wins and the docs get updated.
 - Output filenames always include an ISO date and never overwrite a
   same-day report — the `_1`, `_2…` counter is enforced in BOTH
   exporters.
-- Modules do not import each other laterally. Only `main.py`
-  imports from pipeline modules (plus the sanctioned
-  exporters → narrative.py edge).
+- Modules do not import each other laterally. `pipeline.py` is the
+  shared orchestration facade imported by `main.py` (and UI callers);
+  stage modules import only from `config.py` and standard library /
+  third-party packages (plus the sanctioned exporters → `narrative.py`
+  edge).
 - No Python traceback may reach the user. All exceptions are caught
-  in `main.py` and surfaced as plain-English messages.
+  at the pipeline/CLI boundary (`pipeline.py` / `main.py`) and surfaced
+  as plain-English messages.
 - Do not mutate a caller's DataFrame; tests assert non-mutation.
 - `ruff check .` must stay clean (E/F/W/I, line-length 100) — it
   gates CI. When inspecting data files, use
@@ -60,7 +63,7 @@ the code disagree, the code wins and the docs get updated.
 ## Verification Before Finishing Any Change
 
 1. `.venv/Scripts/python.exe -m pytest -q` — all tests green
-   (154 as of PR 2 operational anomaly detection; synthetic data only,
+   (175 as of PR 3 Python 3.11+ & pipeline facade; synthetic data only,
    no dataset needed, zero warnings).
 2. `.venv/Scripts/python.exe -m ruff check .` — clean.
 3. No invariant in `context/architecture.md` violated.

@@ -15,6 +15,7 @@ after every run. This file is append-only and never truncated.
 import csv
 import math
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -28,6 +29,7 @@ def clean(
     schema: str,
     dc_scale: float = 1.0,
     log_path: Path | None = None,
+    log: Callable[[str], None] | None = None,
 ) -> tuple[pd.DataFrame, str]:
     """
     Run the full cleaning pipeline on a raw SCADA DataFrame.
@@ -52,13 +54,15 @@ def clean(
             rejected for schemas that declare no dc_power_col.
         log_path (Path | None): quality-log CSV path to append to.
             Defaults to config.LOG_PATH when None.
+        log (Callable[[str], None] | None): optional message sink for
+            stage notices and warnings. Defaults to print when None.
 
     Returns:
         tuple[pd.DataFrame, str]:
             - clean DataFrame with correct dtypes, no duplicates, no nulls
               in critical columns
             - run_id (str): UUID4 string identifying this run, used by
-              main.py to filter the quality log for the current run
+              pipeline.py / main.py to filter the quality log for the current run
 
     Assumptions:
         - All required columns for the schema are present (validated upstream)
@@ -88,10 +92,14 @@ def clean(
     df = df.copy()
     df = _remove_duplicates(df, run_id, run_timestamp, target_log)
     df = _coerce_numeric(df, cfg, run_id, run_timestamp, target_log)
-    df = _apply_dc_scale(df, cfg, dc_scale, run_id, run_timestamp, target_log)
+    df = _apply_dc_scale(
+        df, cfg, dc_scale, run_id, run_timestamp, target_log, log=log
+    )
     df = _handle_nulls(df, cfg, run_id, run_timestamp, target_log)
-    df = _parse_datetime(df, cfg, run_id, run_timestamp, target_log)
-    _check_ac_dc_plausibility(df, cfg, run_id, run_timestamp, target_log)
+    df = _parse_datetime(df, cfg, run_id, run_timestamp, target_log, log=log)
+    _check_ac_dc_plausibility(
+        df, cfg, run_id, run_timestamp, target_log, log=log
+    )
 
     return df, run_id
 
@@ -210,12 +218,13 @@ def _apply_dc_scale(
     run_id: str,
     run_timestamp: str,
     log_path: Path,
+    log: Callable[[str], None] | None = None,
 ) -> pd.DataFrame:
     """
     Apply an explicit user-supplied scale factor to dc_power_col.
 
     No-op when dc_scale == 1.0 or when the schema has no dc_power_col.
-    Every scaling application is printed and logged for auditability.
+    Every scaling application is emitted and logged for auditability.
 
     Parameters:
         df (pd.DataFrame): DataFrame after numeric coercion
@@ -224,6 +233,8 @@ def _apply_dc_scale(
         run_id (str): UUID for this run
         run_timestamp (str): ISO 8601 run start time
         log_path (Path): append-only quality log path
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
 
     Returns:
         pd.DataFrame: DataFrame with dc_power_col scaled when requested
@@ -231,10 +242,11 @@ def _apply_dc_scale(
     if dc_scale == 1.0 or "dc_power_col" not in cfg:
         return df
 
+    emit = print if log is None else log
     dc_col = cfg["dc_power_col"]
     affected = int(df[dc_col].notna().sum())
     df[dc_col] = df[dc_col] * dc_scale
-    print(
+    emit(
         f"[CLEAN] Applied explicit DC power scale x{dc_scale:g} "
         f"to {dc_col} ({affected:,} rows)"
     )
@@ -339,6 +351,7 @@ def _parse_datetime(
     run_id: str,
     run_timestamp: str,
     log_path: Path,
+    log: Callable[[str], None] | None = None,
 ) -> pd.DataFrame:
     """
     Parse the datetime column strictly against registered formats.
@@ -360,6 +373,8 @@ def _parse_datetime(
         run_id (str): UUID for this run
         run_timestamp (str): ISO 8601 run start time
         log_path (Path): append-only quality log path
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
 
     Returns:
         pd.DataFrame: DataFrame with datetime column as datetime64
@@ -367,6 +382,7 @@ def _parse_datetime(
     Assumptions:
         - Null rows in the datetime column have already been dropped
     """
+    emit = print if log is None else log
     datetime_col = cfg["datetime_col"]
     primary_format = cfg["date_format"]
 
@@ -416,7 +432,7 @@ def _parse_datetime(
     df[datetime_col] = parsed
 
     if used_format != primary_format:
-        print(
+        emit(
             f"[CLEAN] Date column '{datetime_col}' parsed with registered "
             f"alternate format '{used_format}'"
         )
@@ -449,6 +465,7 @@ def _check_ac_dc_plausibility(
     run_id: str,
     run_timestamp: str,
     log_path: Path,
+    log: Callable[[str], None] | None = None,
 ) -> None:
     """
     Flag physically implausible AC/DC ratios on schemas with DC power.
@@ -456,7 +473,7 @@ def _check_ac_dc_plausibility(
     A healthy PV inverter converts DC to AC near 90-99%. When the median
     daylight AC/DC ratio falls outside [AC_DC_RATIO_MIN_PLAUSIBLE,
     AC_DC_RATIO_MAX_PLAUSIBLE] (for example Kaggle Solar Plant 1 where
-    DC_POWER is exported ~10x higher than AC_POWER), print a clear
+    DC_POWER is exported ~10x higher than AC_POWER), emit a clear
     warning and record a flagged entry in the quality log rather than
     silently rescaling telemetry.
 
@@ -466,6 +483,8 @@ def _check_ac_dc_plausibility(
         run_id (str): UUID for this run
         run_timestamp (str): ISO 8601 run start time
         log_path (Path): append-only quality log path
+        log (Callable[[str], None] | None): optional message sink;
+            defaults to print when None
 
     Returns:
         None
@@ -473,6 +492,7 @@ def _check_ac_dc_plausibility(
     if "dc_power_col" not in cfg:
         return
 
+    emit = print if log is None else log
     primary_col = cfg["primary_power_col"]
     dc_col = cfg["dc_power_col"]
     active = df[(df[primary_col] > cfg["min_primary"]) & (df[dc_col] > 0)]
@@ -487,7 +507,7 @@ def _check_ac_dc_plausibility(
     ):
         return
 
-    print(
+    emit(
         f"[WARN] Implausible median AC/DC ratio ({median_ratio:.3f}) "
         f"across {len(active):,} active rows — verify {dc_col} scaling "
         "(Kaggle Solar Plant 1 records DC_POWER at ~10x AC scale; "
