@@ -68,6 +68,14 @@ def build_headline_stats(
         else float("nan")
     )
 
+    anomalies_df = results.get("anomalies", pd.DataFrame())
+    anomaly_count = int(len(anomalies_df))
+    lost_kwh = _anomaly_lost_energy_kwh(anomalies_df)
+    if lost_kwh >= config.ANOMALY_MWH_THRESHOLD_KWH:
+        lost_row = ("Estimated Lost Energy (MWh)", round(lost_kwh / 1000.0, 2))
+    else:
+        lost_row = ("Estimated Lost Energy (kWh)", round(lost_kwh, 2))
+
     rows: list[tuple[str, float | int]] = [
         (f"Mean {cfg['primary_label']}", round(float(stats.loc["mean", primary]), 2)),
         (f"Operational Mean {cfg['primary_label']}", op_mean),
@@ -79,12 +87,36 @@ def build_headline_stats(
         ("Total Rows Analysed", len(efficiency_df)),
         ("Rows Excluded from Analysis",
          len(clean_df) - len(efficiency_df)),
+        ("Anomalies Flagged", anomaly_count),
+        lost_row,
     ]
     # Defensive normalisation: a bare string is a single run's ID
     ids = [run_ids] if isinstance(run_ids, str) else list(run_ids or [])
     if len(ids) > 1:
         rows.append(("Source Files Processed", len(ids)))
     return rows
+
+
+def _anomaly_lost_energy_kwh(anomalies_df: pd.DataFrame | None) -> float:
+    """
+    Sum non-negative estimated lost energy (kWh) from detected anomalies.
+
+    Parameters:
+        anomalies_df (pd.DataFrame | None): output of detect.detect()
+
+    Returns:
+        float: total estimated lost energy in kWh (0.0 when empty or absent)
+
+    Assumptions:
+        - lost_energy_kwh column holds non-negative numeric kWh values
+    """
+    if (
+        anomalies_df is None
+        or anomalies_df.empty
+        or "lost_energy_kwh" not in anomalies_df.columns
+    ):
+        return 0.0
+    return float(anomalies_df["lost_energy_kwh"].sum())
 
 
 def plant_summary_headers(cfg: dict) -> dict:
@@ -270,17 +302,33 @@ def build_narrative(results: dict, clean_df: pd.DataFrame, schema: str) -> str:
     if plausibility_note:
         narrative += f" {plausibility_note}"
 
-    anomaly_count = len(results.get("anomalies", []))
-    if anomaly_count == 1:
-        narrative += (
-            " 1 anomalous reading was flagged during this "
-            "period and is detailed in the Anomaly Report."
-        )
-    elif anomaly_count > 1:
-        narrative += (
-            f" {anomaly_count:,} anomalous readings were flagged during this "
-            f"period and are detailed in the Anomaly Report."
-        )
+    anomalies_df = results.get("anomalies", pd.DataFrame())
+    anomaly_count = len(anomalies_df)
+    if anomaly_count > 0:
+        lost_kwh = _anomaly_lost_energy_kwh(anomalies_df)
+        if lost_kwh >= config.ANOMALY_MWH_THRESHOLD_KWH:
+            lost_str = f"{lost_kwh / 1000.0:,.1f} MWh"
+        else:
+            lost_str = f"{lost_kwh:,.1f} kWh"
+        counts = anomalies_df["anomaly_type"].value_counts()
+        parts = [
+            f"{int(cnt):,} "
+            f"{config.ANOMALY_TYPE_LABELS.get(str(atype), str(atype).replace('_', ' ')).lower()}"
+            for atype, cnt in counts.items()
+        ]
+        breakdown = ", ".join(parts)
+        if anomaly_count == 1:
+            narrative += (
+                f" 1 anomalous reading was flagged ({breakdown}), with "
+                f"{lost_str} of estimated lost energy, and is detailed in "
+                "the Anomaly Report."
+            )
+        else:
+            narrative += (
+                f" {anomaly_count:,} anomalous readings were flagged "
+                f"({breakdown}), representing {lost_str} of estimated lost "
+                "energy, and are detailed in the Anomaly Report."
+            )
     else:
         narrative += " No anomalous readings were flagged during this period."
 

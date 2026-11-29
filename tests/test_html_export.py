@@ -237,3 +237,55 @@ def test_html_no_power_curve_section_for_solar(solar_df, wind_harness):
     assert config.POWER_CURVE_SHEET_NAME not in html
     assert 'href="#power-curve"' not in html
     assert '<h2 id="data-quality">Data Quality</h2>' in html
+
+
+def test_html_anomaly_summary_renders_fault_table_and_escapes(
+    wind_df, wind_harness
+):
+    """Anomaly Summary renders a structured fault-breakdown table and escapes values."""
+    df = wind_df.copy()
+    df.loc[10, config.COL_ACTIVE_POWER] = 0.0     # curtailment at ws=7.0
+    df.loc[15, config.COL_ACTIVE_POWER] = 5000.0  # point overperformance
+    build, output_dir, _ = wind_harness
+    clean_df, run_id, results, chart_paths = build(df, schema="wind")
+    path = html_export.export_html(
+        clean_df, results, chart_paths, "wind", output_dir, run_id,
+    )
+    html = path.read_text(encoding="utf-8")
+
+    anomaly_section = html.split('<h2 id="anomaly-summary">Anomaly Summary</h2>', 1)[1]
+    anomaly_section = anomaly_section.split("<h2", 1)[0]
+    assert "<table>" in anomaly_section
+    for col in (
+        "Fault Type",
+        "Intervals Flagged",
+        "Share (%)",
+        "Mean Deviation (kW)",
+        "Estimated Lost Energy (kWh)",
+    ):
+        assert f"<th>{col}</th>" in anomaly_section
+    assert "<th>Total</th>" in anomaly_section
+    assert "Curtailment / Downtime" in anomaly_section
+    assert "Point Overperformance" in anomaly_section
+
+    # Escaping check for untrusted anomaly_type values
+    bad_anomalies = results["anomalies"].copy()
+    bad_anomalies.loc[bad_anomalies.index[0], "anomaly_type"] = "<img src=x onerror=alert(1)>"
+    escaped_html = html_export._render_anomaly_summary({"anomalies": bad_anomalies})
+    assert "<img" not in escaped_html.lower()
+    assert "&lt;Img" in escaped_html
+
+
+def test_html_kpi_cards_format_large_floats_without_scientific_notation(
+    wind_df, wind_harness
+):
+    """Large float KPI values render with thousands commas, never 1.2e+06."""
+    build, output_dir, _ = wind_harness
+    clean_df, run_id, results, chart_paths = build(wind_df, schema="wind")
+    results["stats"].loc["max", config.COL_ACTIVE_POWER] = 1_234_567.89
+    path = html_export.export_html(
+        clean_df, results, chart_paths, "wind", output_dir, run_id,
+    )
+    html = path.read_text(encoding="utf-8")
+    assert "1,234,567.89" in html
+    assert "e+06" not in html

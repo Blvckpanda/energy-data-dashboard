@@ -105,7 +105,7 @@ def wind_harness(tmp_path, monkeypatch):
         clean_df, run_id = clean.clean(df, schema=schema)
         results = main.POST_CLEAN_STAGES[0](clean_df, schema=schema)
         results["anomalies"] = main.POST_CLEAN_STAGES[1](
-            clean_df, schema=schema
+            clean_df, schema=schema, results=results
         )
         chart_paths = main.POST_CLEAN_STAGES[2](
             results, schema, charts_dir=charts_dir

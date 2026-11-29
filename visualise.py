@@ -285,11 +285,13 @@ def _plot_anomaly_timeline(
     out_dir: Path,
 ) -> Path:
     """
-    Generate a daily-mean trend line with anomalies highlighted.
+    Generate a daily-mean trend line with color-coded anomaly markers.
 
     The line is the daily mean (not daily total) so anomaly points —
     instantaneous readings in primary-power units — share the same
-    magnitude as the curve they overlay.
+    magnitude as the curve they overlay. Anomalies are grouped and
+    colored by fault type using config.ANOMALY_TYPE_COLORS and
+    config.ANOMALY_TYPE_LABELS.
 
     Parameters:
         daily_mean_df (pd.DataFrame): daily-mean resampled DataFrame
@@ -300,21 +302,50 @@ def _plot_anomaly_timeline(
 
     Returns:
         Path: path to the saved anomaly_timeline.png file
+
+    Assumptions:
+        - daily_mean_df has a DatetimeIndex and cfg["primary_power_col"]
+        - anomalies_df contains datetime_col, primary_power_col, and
+          anomaly_type when non-empty
     """
     fig, ax = plt.subplots(figsize=(12, 5))
 
     ax.plot(
-        daily_mean_df.index, daily_mean_df[cfg["primary_power_col"]],
-        linewidth=0.8, color=sns.color_palette("muted")[0], zorder=1,
+        daily_mean_df.index,
+        daily_mean_df[cfg["primary_power_col"]],
+        linewidth=0.9,
+        color=sns.color_palette("muted")[0],
+        zorder=1,
+        label=f"Daily Mean {axis_label}",
     )
 
     if not anomalies_df.empty:
-        ax.scatter(
-            anomalies_df[cfg["datetime_col"]],
-            anomalies_df[cfg["primary_power_col"]],
-            color="crimson", s=12, zorder=2, label="Anomaly",
+        present_types = list(anomalies_df["anomaly_type"].dropna().unique())
+        ordered_types = [
+            t for t in config.ANOMALY_TYPE_LABELS if t in present_types
+        ] + sorted(
+            t for t in present_types if t not in config.ANOMALY_TYPE_LABELS
         )
-        ax.legend()
+
+        for atype in ordered_types:
+            subset = anomalies_df[anomalies_df["anomaly_type"] == atype]
+            count = len(subset)
+            color = config.ANOMALY_TYPE_COLORS.get(atype, "#7F7F7F")
+            nice_label = config.ANOMALY_TYPE_LABELS.get(
+                atype, str(atype).replace("_", " ").title()
+            )
+            ax.scatter(
+                subset[cfg["datetime_col"]],
+                subset[cfg["primary_power_col"]],
+                color=color,
+                s=14 if count < 1000 else 10,
+                alpha=0.75 if count < 1000 else 0.55,
+                zorder=2,
+                label=f"{nice_label} ({count:,})",
+            )
+        ax.legend(fontsize=9, frameon=True, markerscale=1.3)
+    else:
+        ax.legend(fontsize=9, frameon=True)
 
     ax.set_title("Power Output with Anomalies Highlighted", fontsize=14, pad=12)
     ax.set_xlabel("Date", fontsize=11)

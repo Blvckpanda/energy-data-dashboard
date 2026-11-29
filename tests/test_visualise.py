@@ -28,7 +28,7 @@ def _results_for(df: pd.DataFrame, schema: str) -> dict:
     """Run the pre-visualise stages and return the results dict."""
     clean_df, _ = clean.clean(df, schema=schema)
     results = analyse.analyse(clean_df, schema=schema)
-    results["anomalies"] = detect.detect(clean_df, schema=schema)
+    results["anomalies"] = detect.detect(clean_df, schema=schema, results=results)
     return results
 
 
@@ -154,3 +154,40 @@ def test_scatter_reference_ratio_slope_for_solar_weather():
     assert label == f"Mean {cfg['ratio_label']}"
     assert list(x_ref) == [400.0, 800.0]
     assert list(y_ref) == [300.0, 600.0]
+
+
+def test_anomaly_timeline_renders_color_coded_multi_type_legend(
+    wind_df, tmp_path, monkeypatch
+):
+    """Multi-type anomalies render distinct scatter series colored via config."""
+    df = wind_df.copy()
+    df.loc[10, config.COL_ACTIVE_POWER] = 0.0     # curtailment (ws=7.0 in sufficient curve)
+    df.loc[15, config.COL_ACTIVE_POWER] = 5000.0  # point overperformance
+
+    results = _results_for(df, "wind")
+    assert len(results["anomalies"]["anomaly_type"].unique()) >= 2
+
+    scatter_calls = []
+    import matplotlib.axes
+
+    orig_scatter = matplotlib.axes.Axes.scatter
+
+    def _spy_scatter(self, *args, **kwargs):
+        scatter_calls.append(kwargs)
+        return orig_scatter(self, *args, **kwargs)
+
+    monkeypatch.setattr(matplotlib.axes.Axes, "scatter", _spy_scatter)
+
+    charts_dir = tmp_path / "charts"
+    charts_dir.mkdir()
+    paths = visualise.visualise(results, "wind", charts_dir=charts_dir)
+
+    timeline = next(p for p in paths if p.name == "anomaly_timeline.png")
+    assert timeline.read_bytes()[:8] == PNG_MAGIC
+    # Filter to timeline scatter calls (which pass label containing count)
+    timeline_scatters = [
+        c for c in scatter_calls if "(" in str(c.get("label", ""))
+    ]
+    assert len(timeline_scatters) >= 2
+    used_colors = {c["color"] for c in timeline_scatters}
+    assert used_colors.issubset(set(config.ANOMALY_TYPE_COLORS.values()))

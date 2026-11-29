@@ -9,7 +9,7 @@ REQUIRED_KEYS = {
     "min_primary", "min_reference",
     "primary_label", "secondary_label", "ratio_label",
     "asset_label", "display_names", "interval_minutes",
-    "scatter_reference", "distribution",
+    "scatter_reference", "distribution", "anomaly",
 }
 
 
@@ -68,8 +68,40 @@ def test_interval_minutes_are_positive():
         assert cfg["interval_minutes"] > 0, name
 
 
-def test_anomaly_constants_exist():
-    assert hasattr(config, "ANOMALY_STD_THRESHOLD")
-    assert hasattr(config, "ANOMALY_ROLLING_WINDOW")
-    assert hasattr(config, "ANOMALY_ROLLING_DROP_PCT")
+def test_anomaly_constants_and_registry_exist():
+    for name in (
+        "ANOMALY_WIND_CURTAILMENT_MIN_WS",
+        "ANOMALY_MAD_K",
+        "ANOMALY_MAD_SCALE",
+        "ANOMALY_MIN_REL_DEVIATION",
+        "ANOMALY_MIN_EXPECTED_KW",
+        "ANOMALY_ROLLING_WINDOW_DURATION",
+        "ANOMALY_ROLLING_DROP_PCT",
+        "ANOMALY_SOLAR_MIN_PEERS",
+        "ANOMALY_SOLAR_MIN_PEER_MEDIAN_KW",
+        "ANOMALY_SOLAR_PEER_UNDERPERF_PCT",
+        "ANOMALY_IRRADIANCE_BIN_WIDTH",
+        "ANOMALY_IRRADIANCE_MIN_SAMPLES",
+        "ANOMALY_PLANT_ASSET_LABEL",
+        "ANOMALY_MWH_THRESHOLD_KWH",
+    ):
+        assert hasattr(config, name), name
     assert 0 < config.ANOMALY_ROLLING_DROP_PCT < 1
+    assert set(config.ANOMALY_TYPE_LABELS.keys()) == set(
+        config.ANOMALY_TYPE_COLORS.keys()
+    )
+    for schema_name, cfg in config.SCHEMA_REGISTRY.items():
+        assert cfg["anomaly"]["strategy"] in {
+            "power_curve_residual",
+            "inverter_peer",
+        }, schema_name
+
+
+def test_solar_plant_and_asset_keys_scoped_to_anomaly_only():
+    """Keep plant_col/asset_id_col out of top-level solar config so
+    analyse.py and narrative.py behaviour for solar stays unchanged."""
+    solar_cfg = config.SCHEMA_REGISTRY["solar"]
+    assert "plant_col" not in solar_cfg
+    assert "asset_id_col" not in solar_cfg
+    assert solar_cfg["anomaly"]["plant_col"] == config.COL_PLANT_ID
+    assert solar_cfg["anomaly"]["asset_id_col"] == config.COL_SOURCE_KEY

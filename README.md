@@ -237,15 +237,15 @@ python main.py --help
 [ANALYSE] Measured power curve: 45 bins of 0.5 (m/s); 43 meet the data-sufficiency minimum (3+ samples)
 [ANALYSE]
 ...
-[DETECT] 18,896 anomalies flagged (0 threshold, 18896 rolling window)
+[DETECT] 3,387 anomalies flagged (612.8 MWh estimated lost energy: 1,788 Curtailment / Downtime, 267 Sustained Underperformance, 957 Point Underperformance, 375 Point Overperformance)
 [VISUALISE]
   Chart saved → output\charts\power_trend.png
   Chart saved → output\charts\wind_scatter.png
   Chart saved → output\charts\monthly_bar.png
   Chart saved → output\charts\anomaly_timeline.png
 [EXPORT]
-Report saved → output\report_2026-11-28.xlsx
-Report saved → output\report_2026-11-28.html
+Report saved → output\report_2026-11-29.xlsx
+Report saved → output\report_2026-11-29.html
 ```
 
 (Timestamps are parsed strictly against each schema's registered date formats — never silently guessed with `format="mixed"`. A second run on the same day writes `report_2026-11-28_1.xlsx` so existing reports are never overwritten. Pass `--log-path` to direct audit entries to a custom log file.)
@@ -265,10 +265,10 @@ Report saved → output\report_2026-11-28.html
 | Plant Summary | Per-plant interval sums, mean irradiance, temperatures, inverter count and normalized output (solar_weather only) |
 | Power Curve (IEC 61400-12-1) | Measured binned power curve on centred 0.5 m/s bins (wind schema) |
 | Charts | All four embedded chart images |
-| Anomaly Report | Flagged anomalous readings with detection method |
+| Anomaly Report | Flagged anomalies with expected power, fault category, deviation, and estimated lost energy (kWh) |
 | Data Quality Log | Cleaning decisions for this run, keyed by `run_id` |
 
-**`output/report_YYYY-MM-DD.html`**: self-contained single-file report with HTML-escaped data fields, narrative, KPI cards, daily Plant Summary roll-up for large runs, anomaly summary, data quality note, measured power-curve table (where enabled), and charts embedded as base64 images. Opens offline, shareable as one file, deployable to GitHub Pages.
+**`output/report_YYYY-MM-DD.html`**: self-contained single-file report with HTML-escaped data fields, narrative, KPI cards (including Anomalies Flagged and Estimated Lost Energy), daily Plant Summary roll-up for large runs, structured fault-breakdown anomaly table, data quality note, measured power-curve table (where enabled), and charts embedded as base64 images. Opens offline, shareable as one file, deployable to GitHub Pages.
 
 **`output/charts/`**: four standalone chart images:
 
@@ -277,7 +277,7 @@ Report saved → output\report_2026-11-28.html
 | `power_trend.png` | Daily energy output (kWh) over time |
 | `wind_scatter.png` | Output vs driver metric, with reference line |
 | `monthly_bar.png` | Monthly mean power output |
-| `anomaly_timeline.png` | Power trend with anomalies highlighted |
+| `anomaly_timeline.png` | Power trend with color-coded anomalies highlighted by fault category |
 
 **`logs/data_quality.log`**: append-only CSV audit log, keyed by `run_id` and `run_timestamp` across every run.
 
@@ -308,7 +308,7 @@ clean.py ───── Dedup → type coercion → null handling → date pars
 analyse.py ─── Stats · Efficiency · Monthly · Daily · Distribution
     │
     ▼
-detect.py ──── Threshold + rolling-window anomaly detection
+detect.py ──── Operational anomaly detection (power-curve residuals / inverter peer)
     │
     ▼
 visualise.py ── Trend · Scatter · Bar · Anomaly timeline → *.png
@@ -337,13 +337,14 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-135 tests cover schema validation (including registry integrity and Excel
+154 tests cover schema validation (including registry integrity and Excel
 sheet-title limits), strict date parsing, cleaning rules, solar AC/DC
 plausibility and explicit scaling, daily energy kWh conversion, IEC-centred
-power-curve binning, anomaly detection, narrative construction, chart
-generation, HTML escaping and both report exporters, batch mode, and
-end-to-end runs for every registered schema (all on synthetic data, no
-dataset required).
+power-curve binning, operations-grade anomaly detection (power-curve
+residuals, curtailment/downtime, 6h sustained drops, inverter peer &
+irradiance residuals), narrative construction, chart generation, HTML
+escaping and both report exporters, batch mode, and end-to-end runs for
+every registered schema (all on synthetic data, no dataset required).
 
 ## Linting
 
@@ -367,7 +368,7 @@ energy-data-dashboard/
 ├── ingest.py             # CSV loading and schema validation
 ├── clean.py              # Data cleaning and quality logging
 ├── analyse.py            # Statistics, aggregations, efficiency
-├── detect.py             # Anomaly detection (threshold + rolling)
+├── detect.py             # Operational anomaly detection & lost-energy calc
 ├── visualise.py          # Chart generation (.png export)
 ├── export.py             # Excel workbook assembly
 ├── html_export.py        # Self-contained HTML report assembly

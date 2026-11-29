@@ -242,8 +242,10 @@ def _render_stats_cards(
             if cfg.get("ratio_is_percent", True):
                 return f"{value:.1f}%"
             return f"{value:,.3f}"
-        if isinstance(value, int) and value >= 1000:
+        if isinstance(value, int):
             return f"{value:,}"
+        if abs(float(value)) >= 1000:
+            return f"{value:,.2f}"
         return f"{value:g}"
 
     cards = "".join(
@@ -309,27 +311,91 @@ def _render_nav(has_power_curve: bool, has_plant_summary: bool = False) -> str:
 
 def _render_anomaly_summary(results: dict) -> str:
     """
-    Build a short HTML block summarising anomaly counts by type.
+    Build a structured HTML fault-breakdown table and summary for
+    detected anomalies.
 
     Parameters:
         results (dict): must contain 'anomalies' key from detect.detect()
 
     Returns:
-        str: HTML snippet, e.g. a small summary paragraph
+        str: HTML snippet with summary paragraph and fault-breakdown
+            table, or a plain paragraph when no anomalies exist
+
+    Assumptions:
+        - anomalies DataFrame contains 'anomaly_type', 'deviation', and
+          'lost_energy_kwh' when non-empty
     """
     anomalies = results.get("anomalies")
     if anomalies is None or anomalies.empty:
         return "<p>No anomalies were flagged during this period.</p>"
 
-    counts = anomalies["anomaly_type"].value_counts()
-    parts = [
-        f"{int(count):,} {_esc(str(label).replace('_', ' '))}"
-        for label, count in counts.items()
-    ]
-    total = len(anomalies)
+    total = int(len(anomalies))
+    total_lost_kwh = (
+        float(anomalies["lost_energy_kwh"].sum())
+        if "lost_energy_kwh" in anomalies.columns
+        else 0.0
+    )
+    if total_lost_kwh >= config.ANOMALY_MWH_THRESHOLD_KWH:
+        lost_str = f"{total_lost_kwh / 1000.0:,.1f} MWh"
+    else:
+        lost_str = f"{total_lost_kwh:,.1f} kWh"
+
     noun = "anomaly" if total == 1 else "anomalies"
+    summary_p = (
+        f"<p>{total:,} {noun} flagged across the reporting period "
+        f"({_esc(lost_str)} estimated lost energy).</p>"
+    )
+
+    groups: list[tuple[int, str, float, float, float]] = []
+    for atype, group in anomalies.groupby("anomaly_type", dropna=False):
+        key = "" if pd.isna(atype) else str(atype)
+        label = config.ANOMALY_TYPE_LABELS.get(
+            key, key.replace("_", " ").title() or "Unknown"
+        )
+        count = int(len(group))
+        share_pct = count / total * 100.0
+        mean_dev = (
+            float(group["deviation"].mean())
+            if "deviation" in group.columns and not group["deviation"].isna().all()
+            else 0.0
+        )
+        lost_kwh = (
+            float(group["lost_energy_kwh"].sum())
+            if "lost_energy_kwh" in group.columns
+            else 0.0
+        )
+        groups.append((count, label, share_pct, mean_dev, lost_kwh))
+    groups.sort(key=lambda item: (-item[0], item[1]))
+
+    rows_html = "".join(
+        f"<tr><td>{_esc(label)}</td>"
+        f"<td>{count:,}</td>"
+        f"<td>{share_pct:.1f}%</td>"
+        f"<td>{mean_dev:+,.1f}</td>"
+        f"<td>{lost_kwh:,.1f}</td></tr>"
+        for count, label, share_pct, mean_dev, lost_kwh in groups
+    )
     return (
-        f"<p>{total:,} {noun} flagged: {', '.join(parts)}.</p>"
+        f"{summary_p}"
+        '<div class="table-wrap">'
+        "<table>"
+        "<thead><tr>"
+        "<th>Fault Type</th>"
+        "<th>Intervals Flagged</th>"
+        "<th>Share (%)</th>"
+        "<th>Mean Deviation (kW)</th>"
+        "<th>Estimated Lost Energy (kWh)</th>"
+        "</tr></thead>"
+        f"<tbody>{rows_html}</tbody>"
+        "<tfoot><tr>"
+        "<th>Total</th>"
+        f"<th>{total:,}</th>"
+        "<th>100.0%</th>"
+        "<th>—</th>"
+        f"<th>{total_lost_kwh:,.1f}</th>"
+        "</tr></tfoot>"
+        "</table>"
+        "</div>"
     )
 
 

@@ -11,7 +11,7 @@
 | HTML export  | base64 (stdlib)      | Self-contained single-file report generation   |
 | CLI          | argparse (stdlib)    | Argument parsing — no extra dependency         |
 | Linting      | ruff (E/F/W/I)       | CI lint gate, same command runs locally        |
-| Testing      | pytest               | 135-test suite, fully synthetic data           |
+| Testing      | pytest               | 154-test suite, fully synthetic data           |
 | Environment  | venv / Docker        | Dependency isolation and reproducibility       |
 
 ## System Boundaries
@@ -52,9 +52,13 @@
   positive `nameplate_kw`; absent that value, no such result exists.
   Does not touch files or produce output.
 
-- `detect.py` — Owns anomaly detection: static threshold and rolling
-  window on the primary power column, thresholds from `config.py`.
-  Returns an anomalies DataFrame. Does not mutate its input.
+- `detect.py` — Owns operations-grade anomaly detection driven by
+  `SCHEMA_REGISTRY[schema]["anomaly"]`: `power_curve_residual` (using
+  optional `results["power_curve"]` passed by `main.py` so `detect.py`
+  never imports `analyse.py` — Invariant 7) and `inverter_peer` (with
+  optional `irradiance_residual` for `solar_weather`). Returns flagged
+  rows with `expected_power`, `anomaly_type`, signed `deviation`, and
+  non-negative `lost_energy_kwh`. Does not mutate its input.
 
 - `visualise.py` — Owns chart generation and `.png` export. Axis
   labels and the scatter reference kind come from the registry; the

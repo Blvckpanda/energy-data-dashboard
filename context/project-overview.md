@@ -37,7 +37,7 @@ full run lineage.
 5. Keep every schema-specific behaviour registry-driven — proven by
    the third schema (hydro) requiring zero pipeline-module changes.
 6. Serve as a portfolio artefact and practical operations tool with a
-   green CI gate (ruff lint + 135-test pytest suite across Python
+   green CI gate (ruff lint + 154-test pytest suite across Python
    3.10/3.11) and a reproducible Docker run.
 
 ## Core User Flow
@@ -103,30 +103,46 @@ and a distribution spec (`bins` or `group_mean`).
   (kW), and registry-dispatched distribution analysis.
 
 ### Anomaly Detection
-- Two registry-driven methods on the primary power column: static
-  threshold (> 2σ) and sustained-drop rolling window (36 intervals,
-  20% below the operational mean). Thresholds in `config.py`.
-  *(Planned redesign in PR 2: expected-power residuals, curtailment/
-  downtime capture, and solar inverter peer comparison.)*
+- Registry-driven via `SCHEMA_REGISTRY[schema]["anomaly"]` with two
+  strategies and non-negative `lost_energy_kwh = max(0, expected - actual) * interval_hours`:
+  - `power_curve_residual` (`wind`, `hydro`): interpolates expected
+    power from `results["power_curve"]` (when sufficient IEC bins exist)
+    or `reference_col`; flags `curtailment_or_downtime` (skipping wind
+    3.0–3.9 m/s cut-in hysteresis via `curtailment_min_secondary = 4.0`),
+    centered-MAD `point_underperformance` / `point_overperformance`
+    (`k = 3.5 × 1.4826 * MAD`, ≥15% deviation, `expected >= 100 kW`),
+    and time-indexed `"6h"` rolling `sustained_underperformance` (>20%
+    shortfall, `min_periods >= half window`, isolated by `source_file`
+    so gaps/files are never bridged).
+  - `inverter_peer` (`solar`, `solar_weather`): grouped by
+    `(PLANT_ID, DATE_TIME)` (and `source_file` in batch mode) when ≥3
+    inverters report and peer median AC ≥ 50 kW; flags
+    `inverter_offline` and `peer_underperformance` (>25% below peer
+    median). `solar_weather` enables `irradiance_residual: True` to
+    catch `Plant-wide` curtailment and irradiance-residual outliers
+    (`G > 50 W/m²`), deduplicated against peer-flagged intervals.
 
 ### Visualisation
 - Four charts per run: daily energy trend (kWh), scatter with registry
   reference line (measured IEC curve for wind, theoretical column for
   hydro, 1:1 line for solar, irradiance slope on plant summary for
-  `solar_weather`), monthly mean bars, and an anomaly timeline drawn
-  on the daily mean (anomaly points share the line's units).
+  `solar_weather`), monthly mean bars, and a color-coded anomaly
+  timeline drawn on the daily mean with fault-category legend counts.
 - Saved as `.png` under the output directory's `charts/` folder.
 
 ### Export
-- **Excel**: seven base sheets — Summary (narrative + headline stats),
-  Clean Data, Trend Analysis, Efficiency Analysis, Charts (embedded),
-  Anomaly Report, Data Quality Log (filtered to this run's IDs) — plus
-  optional `Plant Summary` (`solar_weather`) and `Power Curve (IEC 61400-12-1)`
-  (wind, $\le$ 31 chars).
+- **Excel**: seven base sheets — Summary (narrative + headline stats,
+  including Anomalies Flagged and Estimated Lost Energy), Clean Data,
+  Trend Analysis, Efficiency Analysis, Charts (embedded), Anomaly
+  Report (with Expected Power, Fault Category, Power Deviation, and
+  Estimated Lost Energy), Data Quality Log (filtered to this run's IDs)
+  — plus optional `Plant Summary` (`solar_weather`) and `Power Curve
+  (IEC 61400-12-1)` (wind, $\le$ 31 chars).
 - **HTML**: single self-contained file, charts base64-embedded,
   HTML-escaped data fields, narrative, KPI cards, daily Plant Summary
-  roll-up for large runs, anomaly summary, data-quality note, measured
-  power curve, and charts — opens offline, deployable to GitHub Pages.
+  roll-up for large runs, structured fault-breakdown anomaly summary
+  table, data-quality note, measured power curve, and charts — opens
+  offline, deployable to GitHub Pages.
 - Batch reports carry every source file's run ID; the Summary adds a
   Source Files Processed row.
 
@@ -148,7 +164,7 @@ and a distribution spec (`bins` or `group_mean`).
 - Anomaly detection with report sheets
 - Matplotlib/Seaborn chart generation (four charts per run)
 - Excel + self-contained HTML export
-- pytest suite (135 tests, fully synthetic data) with ruff gate in CI
+- pytest suite (154 tests, fully synthetic data) with ruff gate in CI
 - Docker packaging; `context/` reference documents
 
 ### Out of Scope
@@ -162,8 +178,6 @@ and a distribution spec (`bins` or `group_mean`).
   post-Streamlit UI so this repo stays lean and focused on ETL + reporting)
 
 ### Planned Inside the Scope
-- Operational anomaly detection redesign (power-curve residuals,
-  curtailment/downtime, solar inverter peer comparison — PR 2)
 - Python 3.11+ floor + full-chain `pipeline.py` facade (PR 3)
 - Thin Streamlit 1.67 web UI in this repo (`ui/app.py`, PR 4)
 

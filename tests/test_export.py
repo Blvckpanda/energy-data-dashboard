@@ -243,3 +243,59 @@ def test_power_curve_sheet_written_with_plain_headers(built):
     assert header_row == expected_headers
     # A data row exists: the synthetic fixture's speed spread spans bins
     assert ws.max_row >= 2
+
+
+def test_anomaly_report_sheet_includes_expected_power_and_lost_energy(
+    wind_df, wind_harness
+):
+    """Anomaly Report sheet exports plain-English R2/R3 headers and fault labels."""
+    df = wind_df.copy()
+    df.loc[10, config.COL_ACTIVE_POWER] = 0.0  # ws=7.0 -> curtailment in IEC curve
+    build, output_dir, _ = wind_harness
+    clean_df, run_id, results, chart_paths = build(df, schema="wind")
+    path = export.export(clean_df, results, chart_paths, run_id, output_dir, "wind")
+    wb = openpyxl.load_workbook(path)
+    ws = wb["Anomaly Report"]
+
+    headers = {
+        ws.cell(row=1, column=c).value for c in range(1, ws.max_column + 1)
+    }
+    for expected in (
+        "Timestamp",
+        "Active Power (kW)",
+        "Expected Power (kW)",
+        "Fault Category",
+        "Power Deviation (kW)",
+        "Estimated Lost Energy (kWh)",
+    ):
+        assert expected in headers
+
+    # _write_dataframe leaves row 2 blank after headers, data starts at row 3
+    fault_col_idx = next(
+        c for c in range(1, ws.max_column + 1)
+        if ws.cell(row=1, column=c).value == "Fault Category"
+    )
+    fault_values = {
+        ws.cell(row=r, column=fault_col_idx).value
+        for r in range(3, ws.max_row + 1)
+    }
+    assert "Curtailment / Downtime" in fault_values
+    assert config.ANOMALY_TYPE_CURTAILMENT not in fault_values
+
+
+def test_anomaly_report_solar_includes_plant_and_inverter_headers(
+    solar_df, wind_harness
+):
+    """Solar Anomaly Report maps plant_col and asset_id_col from anomaly config."""
+    build, output_dir, _ = wind_harness
+    clean_df, run_id, results, chart_paths = build(solar_df, schema="solar")
+    path = export.export(clean_df, results, chart_paths, run_id, output_dir, "solar")
+    wb = openpyxl.load_workbook(path)
+    ws = wb["Anomaly Report"]
+    headers = {
+        ws.cell(row=1, column=c).value for c in range(1, ws.max_column + 1)
+    }
+    assert "Plant ID" in headers
+    assert "Inverter ID" in headers
+    assert "Expected Power (kW)" in headers
+    assert "Estimated Lost Energy (kWh)" in headers

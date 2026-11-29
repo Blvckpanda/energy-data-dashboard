@@ -79,7 +79,9 @@ def _clean_merged(
 
 def _results(clean_df: pd.DataFrame) -> dict:
     results = analyse.analyse(clean_df, schema="solar_weather")
-    results["anomalies"] = detect.detect(clean_df, schema="solar_weather")
+    results["anomalies"] = detect.detect(
+        clean_df, schema="solar_weather", results=results
+    )
     return results
 
 
@@ -477,3 +479,65 @@ def test_end_to_end_solar_weather_report(frames, tmp_path, monkeypatch):
     # any three-letter sequence by chance.
     visible_html = re.sub(r'src="data:image/png;base64,[^"]+"', "", html)
     assert "IEC" not in visible_html
+
+
+def test_solar_weather_flags_plant_wide_irradiance_residuals_without_double_counting():
+    """Plant-wide curtailment and uniform irradiance drops are flagged as Plant-wide,
+    while intervals already caught by inverter_peer are never double-counted."""
+    times = pd.date_range("2020-05-15 08:00", periods=16, freq="15min")
+    gen_rows = []
+    wx_rows = []
+    for idx, ts in enumerate(times):
+        wx_rows.append({
+            config.COL_SOLAR_DATETIME: ts.strftime(config.SOLAR_DATE_FORMAT),
+            config.COL_PLANT_ID: PLANT_ONE,
+            config.COL_SOURCE_KEY: "SENSOR1",
+            config.COL_IRRADIATION: 0.7,  # 700 W/m2
+            config.COL_AMBIENT_TEMPERATURE: 25.0,
+            config.COL_MODULE_TEMPERATURE: 35.0,
+        })
+        for inv_idx, inv in enumerate(("INV001", "INV002", "INV003")):
+            if idx == 4:
+                # Plant-wide curtailment: all 3 inverters 0 kW at 700 W/m2
+                ac = 0.0
+            elif idx == 8:
+                # Plant-wide uniform underperformance: all 3 at 40% (peer median drops too)
+                ac = 80.0
+            elif idx == 12 and inv_idx == 0:
+                # Single inverter offline -> caught by inverter_peer only
+                ac = 0.0
+            else:
+                ac = 200.0
+            gen_rows.append({
+                config.COL_SOLAR_DATETIME: ts.strftime(config.SOLAR_DATE_FORMAT),
+                config.COL_PLANT_ID: PLANT_ONE,
+                config.COL_SOURCE_KEY: inv,
+                config.COL_DC_POWER: ac * 1.05,
+                config.COL_AC_POWER: ac,
+                config.COL_DAILY_YIELD: 100.0,
+                config.COL_TOTAL_YIELD: 1000.0,
+            })
+
+    clean_df = _clean_merged(pd.DataFrame(gen_rows), pd.DataFrame(wx_rows))
+    results = _results(clean_df)
+    anomalies = results["anomalies"]
+
+    # Interval 4: Plant-wide curtailment (600 kW expected -> 150 kWh lost)
+    row_curt = anomalies[anomalies[config.COL_SOLAR_DATETIME] == times[4]]
+    assert len(row_curt) == 1
+    assert row_curt.iloc[0][config.COL_SOURCE_KEY] == config.ANOMALY_PLANT_ASSET_LABEL
+    assert row_curt.iloc[0]["anomaly_type"] == config.ANOMALY_TYPE_CURTAILMENT
+    assert row_curt.iloc[0]["lost_energy_kwh"] > 0
+
+    # Interval 8: Plant-wide uniform point_underperformance (240 kW vs 600 kW)
+    row_under = anomalies[anomalies[config.COL_SOLAR_DATETIME] == times[8]]
+    assert len(row_under) == 1
+    assert row_under.iloc[0][config.COL_SOURCE_KEY] == config.ANOMALY_PLANT_ASSET_LABEL
+    assert row_under.iloc[0]["anomaly_type"] == config.ANOMALY_TYPE_POINT_UNDER
+    assert row_under.iloc[0]["lost_energy_kwh"] > 0
+
+    # Interval 12: peer-flagged ONLY (no duplicate Plant-wide row)
+    row_peer = anomalies[anomalies[config.COL_SOLAR_DATETIME] == times[12]]
+    assert len(row_peer) == 1
+    assert row_peer.iloc[0][config.COL_SOURCE_KEY] == "INV001"
+    assert row_peer.iloc[0]["anomaly_type"] == config.ANOMALY_TYPE_INVERTER_OFFLINE
