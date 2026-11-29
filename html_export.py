@@ -50,7 +50,7 @@ def export_html(
         schema (str): a schema name from config.SCHEMA_REGISTRY
         output_dir (Path): directory to write the report to
         run_ids (list[str] | None): run UUIDs, normalised to a list at
-            the pipeline boundary (main._run_pipeline) — one for
+            the pipeline boundary (pipeline.py) — one for
             single-file runs, one per file for batch runs. Used to
             include this run's quality-log entries as the report's
             Data Quality note. None omits the section.

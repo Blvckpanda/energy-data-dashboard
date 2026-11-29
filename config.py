@@ -1,9 +1,11 @@
 """
 config.py
 
-Single source of truth for all constants. Lives at the project root.
-Contains column names, file paths, date formats, numeric thresholds,
-and log field names. Contains no logic. Imported by all other modules.
+Single source of truth for all constants and schema contracts. Lives at
+the project root. Contains column names, file paths, date formats,
+numeric thresholds, log field names, SCHEMA_REGISTRY, and pure
+registry-contract helpers (no I/O or runtime state). Imported by all
+other modules.
 """
 
 from pathlib import Path
@@ -492,3 +494,47 @@ POWER_CURVE_SHEET_NAME = "Power Curve (IEC 61400-12-1)"
 # Sheet and HTML section presenting plant-interval aggregation for
 # schemas whose registry entry sets plant_col (solar_weather)
 PLANT_SUMMARY_SHEET_NAME = "Plant Summary"
+
+
+def efficiency_columns(cfg: dict) -> list[str]:
+    """
+    Return the efficiency DataFrame's column order for a schema.
+
+    Pure registry-contract helper shared by analyse.py (which selects
+    these columns) and export.py (which builds the Efficiency Analysis
+    sheet headers from the same list), eliminating any lateral import
+    between the two modules. The registry key order is the contract:
+    datetime, optional plant and asset identifiers, primary output,
+    secondary metric, reference, then the ratio.
+
+    Identifiers are included only for schemas that declare plant_col
+    and asset_id_col (solar_weather), so its per-inverter metrics stay
+    attributable. Deduplication preserves order (handles solar, where
+    secondary_col == reference_col: five selections collapse to four
+    columns).
+
+    Parameters:
+        cfg (dict): schema config from SCHEMA_REGISTRY
+
+    Returns:
+        list[str]: unique column names in report order
+
+    Assumptions:
+        - cfg contains datetime_col, primary_power_col, secondary_col,
+          reference_col, and ratio_name
+    """
+    select_cols = [cfg["datetime_col"]]
+    for optional_col in ("plant_col", "asset_id_col"):
+        if optional_col in cfg:
+            select_cols.append(cfg[optional_col])
+    select_cols += [
+        cfg["primary_power_col"], cfg["secondary_col"],
+        cfg["reference_col"], cfg["ratio_name"],
+    ]
+    seen: set[str] = set()
+    unique_cols: list[str] = []
+    for col in select_cols:
+        if col not in seen:
+            seen.add(col)
+            unique_cols.append(col)
+    return unique_cols

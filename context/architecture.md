@@ -4,23 +4,34 @@
 
 | Layer        | Technology           | Role                                           |
 | ------------ | -------------------- | ---------------------------------------------- |
-| Language     | Python 3.10+         | Runtime, orchestration, all pipeline logic     |
+| Language     | Python 3.11+         | Runtime, orchestration, all pipeline logic     |
 | Data         | Pandas 2.x           | DataFrame loading, cleaning, grouping, stats   |
 | Charting     | Matplotlib + Seaborn | Figure generation and `.png` export            |
 | Excel export | openpyxl 3.1+        | Workbook assembly, sheet writing, image embed  |
 | HTML export  | base64 (stdlib)      | Self-contained single-file report generation   |
 | CLI          | argparse (stdlib)    | Argument parsing — no extra dependency         |
 | Linting      | ruff (E/F/W/I)       | CI lint gate, same command runs locally        |
-| Testing      | pytest               | 154-test suite, fully synthetic data           |
+| Testing      | pytest               | 173-test suite, fully synthetic data           |
 | Environment  | venv / Docker        | Dependency isolation and reproducibility       |
 
 ## System Boundaries
 
-- `main.py` — Entry point and orchestrator. Parses CLI args (`--schema`
-  choices derive from the registry), creates the output directory,
-  calls modules in sequence, handles all top-level errors. The only
-  file that imports from all other pipeline modules, and the single
-  place run IDs are normalised to a list (the pipeline boundary).
+- `main.py` — Thin CLI entry point. Parses CLI args (`--schema`
+  choices derive from the registry), configures UTF-8 stdio, and
+  delegates execution to `pipeline.py` with `log=print` and an
+  `on_analyse` head-preview printer.
+
+- `pipeline.py` — Shared full-chain orchestration facade (`LOAD →
+  MERGE → CLEAN → ANALYSE → DETECT → VISUALISE → EXPORT`). Exposes
+  `run_from_frames`, `run_from_paths`, `run_post_clean`, and
+  `run_batch`, returning a `PipelineResult` dataclass (`clean_df`,
+  `results`, `chart_paths`, `report_paths`, `run_ids`, `messages`).
+  Single place where run IDs are normalised to `list[str]`, where
+  per-session `log_path` is threaded to `clean.py` and both exporters,
+  where stage messages are captured via an optional `log` callback
+  (silent by default when `log=None`), and where unexpected stage
+  exceptions are caught and wrapped as plain-English `SystemExit`
+  messages.
 
 - `ingest.py` — Owns CSV loading and schema validation. Checks for
   all required SCADA columns of the active registry schema before
@@ -54,7 +65,7 @@
 
 - `detect.py` — Owns operations-grade anomaly detection driven by
   `SCHEMA_REGISTRY[schema]["anomaly"]`: `power_curve_residual` (using
-  optional `results["power_curve"]` passed by `main.py` so `detect.py`
+  optional `results["power_curve"]` passed by `pipeline.py` so `detect.py`
   never imports `analyse.py` — Invariant 7) and `inverter_peer` (with
   optional `irradiance_residual` for `solar_weather`). Returns flagged
   rows with `expected_power`, `anomaly_type`, signed `deviation`, and
@@ -85,8 +96,9 @@
   `SCHEMA_REGISTRY`. Contains column names, file paths, date formats,
   numeric thresholds, log field names, and every per-schema key
   (columns, labels, display names, interval, scatter reference,
-  distribution spec). Contains no logic. Imported by all other
-  modules. A single-file schema touches only this file; the two-file
+  distribution spec). Also hosts pure registry-contract helpers such
+  as `efficiency_columns()` (with no I/O or runtime state). Imported by
+  all other modules. A single-file schema touches only this file; the two-file
   `solar_weather` contract is also registry-driven, with one CLI flag
   (`--weather-file`) shared by any future two-file schema.
 
@@ -210,14 +222,15 @@ ratio calculations — not filled, not zeroed, excluded.
    in the codebase is a violation.
 
 3. **No logic at module level.** Every module is importable without
-   side effects. Nothing executes on import. `main.py` drives all
-   execution.
+   side effects. Nothing executes on import. `pipeline.py` / `main.py`
+   drive all execution.
 
 4. **No silent failures.** Every dropped row, coerced value, or
-   skipped file must be counted, printed to the terminal, and
-   appended to the quality log. Python tracebacks must not reach
-   the user — catch at the top level in `main.py` and surface a
-   plain-English message.
+   skipped file must be counted, printed to the terminal (or captured
+   via the `log` callback), and appended to the quality log. Python
+   tracebacks must not reach the user — catch at the pipeline/CLI
+   boundary (`pipeline.py` / `main.py`) and surface a plain-English
+   message.
 
 5. **The quality log is append-only.** `logs/data_quality.log` is
    never truncated or overwritten. Every entry must include a
@@ -228,10 +241,12 @@ ratio calculations — not filled, not zeroed, excluded.
    Format: `report_YYYY-MM-DD.xlsx` / `.html`. Same-day reruns add
    a `_1`, `_2…` counter suffix (enforced for both formats).
 
-7. **Modules do not import each other laterally.** Only `main.py`
-   imports from pipeline modules. Pipeline modules import only from
-   `config.py` and standard library / third-party packages. The one
-   sanctioned exception: both exporters import `narrative.py`, the
+7. **Modules do not import each other laterally.** `pipeline.py` is
+   the shared orchestration facade imported by `main.py` (and UI
+   callers); `pipeline.py` imports the pipeline stage modules. Stage
+   modules import only from `config.py` and standard library /
+   third-party packages. The one sanctioned exception: both exporters
+   (`export.py` and `html_export.py`) import `narrative.py`, the
    shared text builder.
 
 8. **Efficiency is computed only on operational rows.** Any row at

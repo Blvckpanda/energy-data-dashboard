@@ -1,3 +1,8 @@
+[project]
+name = "energy-data-dashboard"
+version = "0.1.0"
+requires-python = ">=3.11"
+
 [tool.pytest.ini_options]
 # Make root-level pipeline modules (config, analyse, …) importable
 # regardless of how pytest is invoked — bare `pytest` does NOT put
@@ -7,7 +12,7 @@ pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 extend-exclude = [".venv"]
 
 [tool.ruff.lint]
