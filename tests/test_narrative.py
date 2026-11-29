@@ -7,6 +7,7 @@ notable-pattern sentence dispatched on distribution kind.
 """
 
 import pandas as pd
+import pytest
 
 import clean
 import config
@@ -223,3 +224,69 @@ def test_narrative_hydro_claims_no_iec_methodology(hydro_df):
     clean_df, _ = clean.clean(hydro_df, schema="hydro")
     text = narrative.build_narrative(results, clean_df, "hydro")
     assert "IEC" not in text
+
+
+@pytest.mark.parametrize("schema,fixture_name", [("wind", "wind_df"), ("solar", "solar_df")])
+def test_narrative_handles_empty_post_clean_dataframe_gracefully(
+    request, schema, fixture_name, tmp_path, monkeypatch
+):
+    """Empty post-clean frames never crash idxmax() and return readable prose."""
+    monkeypatch.setattr(config, "LOG_PATH", tmp_path / "data_quality.log")
+    import analyse
+    import detect
+
+    raw_df = request.getfixturevalue(fixture_name)
+    clean_df, _ = clean.clean(raw_df, schema=schema)
+    empty_clean = clean_df.iloc[0:0].copy()
+
+    results = analyse.analyse(empty_clean, schema=schema)
+    results["anomalies"] = detect.detect(empty_clean, schema=schema, results=results)
+
+    text = narrative.build_narrative(results, empty_clean, schema)
+    assert "0 hours" in text
+    assert "No valid" in text
+    assert "nan" not in text.lower()
+    assert "No anomalous readings were flagged" in text
+    if config.SCHEMA_REGISTRY[schema]["distribution"]["kind"] == "bins":
+        assert "No monthly mean output data is available" in text
+    else:
+        assert "output data is available to identify a top-performing unit" in text
+
+
+def test_shared_presentation_helpers_behavior():
+    """Shared presentation helpers format KPIs, quality rows, and fault breakdowns."""
+    wind_cfg = config.SCHEMA_REGISTRY["wind"]
+    assert narrative.format_kpi_value("Mean Efficiency", 87.6, wind_cfg) == "87.6%"
+    assert narrative.format_kpi_value("Total Rows Analysed", 1234, wind_cfg) == "1,234"
+    assert (
+        narrative.format_kpi_value(
+            "Operational Mean Active Power (kW)", float("nan"), wind_cfg
+        )
+        == "—"
+    )
+    assert narrative.format_lost_energy(500.0) == "500.0 kWh"
+    assert narrative.format_lost_energy(1500.0) == "1.5 MWh"
+
+    summary = narrative.summarize_quality_rows([
+        {
+            config.LOG_FIELD_ISSUE_TYPE: "duplicate",
+            config.LOG_FIELD_ACTION_TAKEN: "dropped",
+            config.LOG_FIELD_ROW_COUNT: "3",
+        }
+    ])
+    assert summary == [("duplicate rows", "3 rows dropped")]
+
+    empty_total, empty_kwh, empty_df = narrative.build_fault_breakdown(pd.DataFrame())
+    assert (empty_total, empty_kwh) == (0, 0.0)
+    assert empty_df.empty
+
+    anomalies = pd.DataFrame({
+        "anomaly_type": [config.ANOMALY_TYPE_CURTAILMENT, config.ANOMALY_TYPE_CURTAILMENT],
+        "deviation": [-500.0, -700.0],
+        "lost_energy_kwh": [100.0, 200.0],
+    })
+    total, total_kwh, breakdown = narrative.build_fault_breakdown(anomalies)
+    assert total == 2
+    assert total_kwh == 300.0
+    assert breakdown.iloc[0]["Fault Type"] == "Curtailment / Downtime"
+    assert breakdown.iloc[0]["Share (%)"] == 100.0

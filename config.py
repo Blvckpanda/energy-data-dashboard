@@ -37,12 +37,14 @@ DATE_FORMAT     = "%d %m %Y %H:%M"
 ISO_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 # ── File Paths ────────────────────────────────────────────────────
-PROJECT_ROOT = Path(__file__).parent
-DATA_DIR     = PROJECT_ROOT / "data"
-OUTPUT_DIR   = PROJECT_ROOT / "output"
-CHARTS_DIR   = OUTPUT_DIR / "charts"
-LOGS_DIR     = PROJECT_ROOT / "logs"
-LOG_PATH     = LOGS_DIR / "data_quality.log"
+PROJECT_ROOT       = Path(__file__).parent
+DATA_DIR           = PROJECT_ROOT / "data"
+OUTPUT_DIR         = PROJECT_ROOT / "output"
+CHARTS_DIR         = OUTPUT_DIR / "charts"
+LOGS_DIR           = PROJECT_ROOT / "logs"
+LOG_PATH           = LOGS_DIR / "data_quality.log"
+DEMO_DATA_FILENAME = "turbine.csv"
+DEMO_SCHEMA        = "wind"
 
 # ── Quality Log Fields ────────────────────────────────────────────
 LOG_FIELD_RUN_ID        = "run_id"

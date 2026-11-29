@@ -8,7 +8,7 @@ renewable-energy SCADA data — **wind turbine**, **solar plant**, or
 structured analysis (summary statistics, per-row efficiency ratios,
 time-series resampling, distribution analysis) plus statistical and
 rolling-window anomaly detection, and exports two deliverables: a
-seven-sheet Excel report and a self-contained single-file HTML report,
+seven-base-sheet Excel report and a self-contained single-file HTML report,
 both with embedded charts and a plain-English narrative summary.
 
 Every schema's columns, labels, thresholds, analysis interval, and
@@ -188,7 +188,7 @@ and a distribution spec (`bins` or `group_mean`).
   post-Streamlit UI so this repo stays lean and focused on ETL + reporting)
 
 ### Pending Human Step
-- Manual Streamlit Community Cloud deployment (`ui/app.py`, Python 3.12, `requirements-ui.txt`) and adding the live app link to `README.md`
+- Manual Streamlit Community Cloud deployment (`ui/app.py`, Python 3.12, auto-discovered `ui/requirements.txt`) and adding the live app link to `README.md`
 
 ### Planned Outside the Scope (Separate Companion Repo)
 - Wind/solar power forecasting benchmark consuming this pipeline's

@@ -148,31 +148,10 @@ def _render_quality_note(
             "actions were required — all rows passed validation.</p>"
         )
 
-    counts: dict[tuple[str, str], int] = {}
-    for r in rows:
-        key = (r[config.LOG_FIELD_ISSUE_TYPE], r[config.LOG_FIELD_ACTION_TAKEN])
-        counts[key] = counts.get(key, 0) + int(r[config.LOG_FIELD_ROW_COUNT])
-
-    action_labels = {
-        "dropped": "rows dropped",
-        "filled_median": "values filled with column median",
-        "coerced": "values coerced",
-        "flagged": "rows flagged for review",
-        "scaled": "values explicitly scaled",
-    }
-    issue_labels = {
-        "duplicate": "duplicate rows",
-        "null": "missing values",
-        "type_coercion": "non-numeric entries",
-        "date_parse_failure": "date parsing failures",
-        "alternate_date_format": "alternate registered date format used",
-        "scale_plausibility": "implausible AC/DC power ratio",
-        "unit_scaling": "explicit DC power scaling applied",
-    }
+    summary_rows = narrative.summarize_quality_rows(rows)
     rows_html = "".join(
-        f"<tr><td>{_esc(issue_labels.get(issue, issue))}</td>"
-        f"<td>{count:,} {_esc(action_labels.get(action, action))}</td></tr>"
-        for (issue, action), count in sorted(counts.items())
+        f"<tr><td>{_esc(check)}</td><td>{_esc(affected)}</td></tr>"
+        for check, affected in summary_rows
     )
     return (
         '<div class="table-wrap">'
@@ -232,25 +211,10 @@ def _render_stats_cards(
             results, clean_df, cfg, run_ids
         )
     }
-    ratio_label = f"Mean {cfg['ratio_label']}"
-
-    def _fmt(label: str, value: float | int) -> str:
-        """Format a headline KPI value for HTML display."""
-        if pd.isna(value):
-            return "—"
-        if label == ratio_label:
-            if cfg.get("ratio_is_percent", True):
-                return f"{value:.1f}%"
-            return f"{value:,.3f}"
-        if isinstance(value, int):
-            return f"{value:,}"
-        if abs(float(value)) >= 1000:
-            return f"{value:,.2f}"
-        return f"{value:g}"
-
     cards = "".join(
         f'<div class="kpi"><div class="kpi-label">{_esc(label)}</div>'
-        f'<div class="kpi-value">{_esc(_fmt(label, value))}</div></div>'
+        f'<div class="kpi-value">'
+        f'{_esc(narrative.format_kpi_value(label, value, cfg))}</div></div>'
         for label, value in ratio_rows.items()
     )
     return f'<div class="kpi-band">{cards}</div>'
@@ -325,67 +289,35 @@ def _render_anomaly_summary(results: dict) -> str:
         - anomalies DataFrame contains 'anomaly_type', 'deviation', and
           'lost_energy_kwh' when non-empty
     """
-    anomalies = results.get("anomalies")
-    if anomalies is None or anomalies.empty:
+    total, total_lost_kwh, breakdown_df = narrative.build_fault_breakdown(
+        results.get("anomalies")
+    )
+    if total == 0:
         return "<p>No anomalies were flagged during this period.</p>"
 
-    total = int(len(anomalies))
-    total_lost_kwh = (
-        float(anomalies["lost_energy_kwh"].sum())
-        if "lost_energy_kwh" in anomalies.columns
-        else 0.0
-    )
-    if total_lost_kwh >= config.ANOMALY_MWH_THRESHOLD_KWH:
-        lost_str = f"{total_lost_kwh / 1000.0:,.1f} MWh"
-    else:
-        lost_str = f"{total_lost_kwh:,.1f} kWh"
-
+    lost_str = narrative.format_lost_energy(total_lost_kwh)
     noun = "anomaly" if total == 1 else "anomalies"
     summary_p = (
         f"<p>{total:,} {noun} flagged across the reporting period "
         f"({_esc(lost_str)} estimated lost energy).</p>"
     )
 
-    groups: list[tuple[int, str, float, float, float]] = []
-    for atype, group in anomalies.groupby("anomaly_type", dropna=False):
-        key = "" if pd.isna(atype) else str(atype)
-        label = config.ANOMALY_TYPE_LABELS.get(
-            key, key.replace("_", " ").title() or "Unknown"
-        )
-        count = int(len(group))
-        share_pct = count / total * 100.0
-        mean_dev = (
-            float(group["deviation"].mean())
-            if "deviation" in group.columns and not group["deviation"].isna().all()
-            else 0.0
-        )
-        lost_kwh = (
-            float(group["lost_energy_kwh"].sum())
-            if "lost_energy_kwh" in group.columns
-            else 0.0
-        )
-        groups.append((count, label, share_pct, mean_dev, lost_kwh))
-    groups.sort(key=lambda item: (-item[0], item[1]))
-
+    header_cells = "".join(
+        f"<th>{_esc(col)}</th>" for col in breakdown_df.columns
+    )
     rows_html = "".join(
-        f"<tr><td>{_esc(label)}</td>"
-        f"<td>{count:,}</td>"
-        f"<td>{share_pct:.1f}%</td>"
-        f"<td>{mean_dev:+,.1f}</td>"
-        f"<td>{lost_kwh:,.1f}</td></tr>"
-        for count, label, share_pct, mean_dev, lost_kwh in groups
+        f"<tr><td>{_esc(row['Fault Type'])}</td>"
+        f"<td>{int(row['Intervals Flagged']):,}</td>"
+        f"<td>{float(row['Share (%)']):.1f}%</td>"
+        f"<td>{float(row['Mean Deviation (kW)']):+,.1f}</td>"
+        f"<td>{float(row['Estimated Lost Energy (kWh)']):,.1f}</td></tr>"
+        for _, row in breakdown_df.iterrows()
     )
     return (
         f"{summary_p}"
         '<div class="table-wrap">'
         "<table>"
-        "<thead><tr>"
-        "<th>Fault Type</th>"
-        "<th>Intervals Flagged</th>"
-        "<th>Share (%)</th>"
-        "<th>Mean Deviation (kW)</th>"
-        "<th>Estimated Lost Energy (kWh)</th>"
-        "</tr></thead>"
+        f"<thead><tr>{header_cells}</tr></thead>"
         f"<tbody>{rows_html}</tbody>"
         "<tfoot><tr>"
         "<th>Total</th>"
@@ -465,47 +397,22 @@ def _render_daily_plant_summary(plant_df: pd.DataFrame, cfg: dict) -> str:
     Returns:
         str: complete HTML section with a daily summary table
     """
-    plant_col = cfg["plant_col"]
-    datetime_col = cfg["datetime_col"]
-    primary = cfg["primary_power_col"]
-    reference = cfg["reference_col"]
-    ratio = cfg["ratio_name"]
-    hours_per_interval = cfg["interval_minutes"] / 60.0
-
-    work = plant_df.copy()
-    work["_date"] = work[datetime_col].dt.date
-    daily = work.groupby([plant_col, "_date"], as_index=False).agg(
-        daily_energy=(primary, lambda s: float(s.sum()) * hours_per_interval),
-        mean_ref=(reference, "mean"),
-        peak_inverters=("inverter_count", "max"),
-        mean_ratio=(ratio, "mean"),
-    )
-
-    col_headers = [
-        cfg["display_names"].get(plant_col, "Plant ID"),
-        "Date",
-        config.DAILY_ENERGY_LABEL,
-        f"Mean {cfg['display_names'].get(reference, reference)}",
-        "Peak Inverters Reporting",
-        f"Mean {cfg['ratio_label']}",
-    ]
-    header_cells = "".join(f"<th>{_esc(h)}</th>" for h in col_headers)
+    daily = narrative.rollup_plant_summary(plant_df, cfg)
+    header_cells = "".join(f"<th>{_esc(h)}</th>" for h in daily.columns)
 
     rows_html = ""
     for _, row in daily.iterrows():
-        ratio_txt = (
-            "" if pd.isna(row["mean_ratio"]) else f"{float(row['mean_ratio']):,.3f}"
-        )
-        ref_txt = (
-            "" if pd.isna(row["mean_ref"]) else f"{float(row['mean_ref']):,.1f}"
-        )
+        ratio_val = row.iloc[5]
+        ref_val = row.iloc[3]
+        ratio_txt = "" if pd.isna(ratio_val) else f"{float(ratio_val):,.3f}"
+        ref_txt = "" if pd.isna(ref_val) else f"{float(ref_val):,.1f}"
         rows_html += (
             "<tr>"
-            f"<td>{_esc(row[plant_col])}</td>"
-            f"<td>{_esc(row['_date'])}</td>"
-            f"<td>{float(row['daily_energy']):,.1f}</td>"
+            f"<td>{_esc(row.iloc[0])}</td>"
+            f"<td>{_esc(row.iloc[1])}</td>"
+            f"<td>{float(row.iloc[2]):,.1f}</td>"
             f"<td>{ref_txt}</td>"
-            f"<td>{int(row['peak_inverters'])}</td>"
+            f"<td>{int(row.iloc[4])}</td>"
             f"<td>{ratio_txt}</td>"
             "</tr>"
         )
