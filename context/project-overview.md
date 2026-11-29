@@ -37,8 +37,8 @@ full run lineage.
 5. Keep every schema-specific behaviour registry-driven — proven by
    the third schema (hydro) requiring zero pipeline-module changes.
 6. Serve as a portfolio artefact and practical operations tool with a
-   green CI gate (ruff lint + 176-test core suite across Python
-   3.11/3.12 + 13-test Streamlit `AppTest` UI job on Python 3.12) and a
+   green CI gate (ruff lint + 181-test core suite across Python
+   3.11/3.12 + 17-test Streamlit `AppTest` UI job on Python 3.12) and a
    reproducible Docker run (`python:3.12-slim`).
 
 ## Core User Flow
@@ -174,7 +174,7 @@ and a distribution spec (`bins` or `group_mean`).
 - Excel + self-contained HTML export
 - Programmatic orchestration facade (`pipeline.py`) and thin CLI wrapper (`main.py`)
 - Thin presentation-only Streamlit web UI (`ui/app.py` + `requirements-ui.txt`)
-- pytest suite (189 tests: 176 core + 13 UI `AppTest`, fully synthetic data) with ruff gate in CI
+- pytest suite (198 tests: 181 core + 17 UI `AppTest`, fully synthetic data) with ruff gate in CI
 - Docker packaging (`python:3.12-slim`); `context/` reference documents
 
 ### Out of Scope

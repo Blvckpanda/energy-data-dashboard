@@ -64,10 +64,10 @@ the code disagree, the code wins and the docs get updated.
 ## Verification Before Finishing Any Change
 
 1. `.venv/Scripts/python.exe -m pytest -q` — all tests green
-   (189 total as of PR 4 Streamlit UI: 176 core + 13 `AppTest` UI tests;
+   (198 total: 181 core + 17 `AppTest` UI tests;
    synthetic data only, no dataset needed, zero warnings).
    (`.venv/Scripts/python.exe -m pytest -q --ignore=tests/test_ui_app.py`
-   runs the 176 core tests without requiring Streamlit.)
+   runs the 181 core tests without requiring Streamlit.)
 2. `.venv/Scripts/python.exe -m ruff check .` — clean.
 3. No invariant in `context/architecture.md` violated.
 4. Any decision made during the change is recorded in

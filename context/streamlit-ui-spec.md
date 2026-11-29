@@ -1,6 +1,6 @@
 # Streamlit UI Spec
 
-Status: implemented (PR 4 `feat/streamlit-ui`; manual Community Cloud deployment pending).
+Status: implemented (PR #20 `feat/streamlit-ui`, hardened for Cloud deployment in PR #21 `fix/audit-polish-and-cloud-deploy` with 17 UI `AppTest` tests; manual Community Cloud deployment pending).
 Date: 2026-11-29 (originally proposed 2026-11-07).
 
 This is the spec for the confirmed next unit: a thin Streamlit UI in
@@ -158,7 +158,7 @@ post-GC RSS).
 
 1. Python floor change (3.11+), CI matrix 3.11/3.12, Docker 3.12 — **done (PR 3)**.
 2. Pipeline facade extraction (`pipeline.py`), no CLI behaviour change — **done (PR 3)**.
-3. UI implementation (`ui/app.py`, `ui/__init__.py`), `requirements-ui.txt`, `tests/test_ui_app.py`, CI `ui` job, peak RAM verification, README & context sync — **done (PR 4)**.
+3. UI implementation (`ui/app.py`, `ui/__init__.py`), `requirements-ui.txt`, `ui/requirements.txt`, `.streamlit/config.toml`, `tests/test_ui_app.py` (17 `AppTest` tests), CI `ui` job, peak RAM verification, Cloud deployment hardening, README & context sync — **done (PR #20 / PR #21)**.
 4. Community Cloud deployment, human step, link added to README.
 
 ## Acceptance criteria

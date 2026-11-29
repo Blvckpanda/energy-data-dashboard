@@ -370,7 +370,7 @@ pip install -r requirements-ui.txt
 pytest tests/test_ui_app.py
 ```
 
-189 tests (176 core tests + 13 Streamlit `AppTest` UI tests) cover schema validation (including registry integrity and Excel
+198 tests (181 core tests + 17 Streamlit `AppTest` UI tests) cover schema validation (including registry integrity and Excel
 sheet-title limits), strict date parsing, cleaning rules, solar AC/DC
 plausibility and explicit scaling, daily energy kWh conversion, IEC-centred
 power-curve binning, operations-grade anomaly detection (power-curve

@@ -157,7 +157,7 @@
 - `html_export.py` — Project root. HTML report assembly.
 - `narrative.py` — Project root. Shared narrative builder.
 - `config.py` — Project root. All constants, `SCHEMA_REGISTRY`, and pure registry-contract helpers (no I/O or runtime state).
-- `pyproject.toml` — Project root. ruff configuration.
+- `pyproject.toml` — Project root. Sets `requires-python = ">=3.11"`, `pytest` `pythonpath`, and `ruff` configuration.
 - `context/` — Living `.md` reference documents. Never modified
   by the pipeline.
 - `docs/archive/` — Historical build documents (unit specs,
@@ -166,6 +166,7 @@
 - `output/` — Generated `.xlsx` / `.html` reports.
 - `output/charts/` — Generated `.png` chart figures.
 - `logs/` — `data_quality.log`. Append-only.
-- `requirements.txt` / `requirements-ui.txt` / `requirements-dev.txt` — Pinned core runtime / optional Streamlit UI / dev dependencies.
+- `requirements.txt` / `requirements-ui.txt` / `requirements-dev.txt` / `ui/requirements.txt` — Pinned core runtime / optional Streamlit UI / dev / Cloud auto-discovered UI dependencies (kept in sync via `tests/test_config.py`).
+- `.streamlit/config.toml` — Project root. Streamlit browser configuration (`gatherUsageStats = false`).
 - `README.md` — Project root. Usage documentation.
 - `LICENSE` — Project root. MIT.
